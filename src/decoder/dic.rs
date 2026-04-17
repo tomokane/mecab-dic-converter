@@ -16,6 +16,8 @@ pub const DICTIONARY_MIN_FILE_SIZE: usize = 100;
 pub const DARTS_UNIT_SIZE: usize = 8;
 pub const DICTIONARY_HEADER_SIZE: usize = std::mem::size_of::<RawDictionaryHeader>();
 pub const TOKEN_RECORD_SIZE: usize = std::mem::size_of::<RawToken>();
+pub const TRIE_VALUE_TOKEN_INDEX_SHIFT: u32 = 8;
+pub const TRIE_VALUE_COUNT_MASK: u32 = 0xff;
 
 const _: [(); 72] = [(); DICTIONARY_HEADER_SIZE];
 const _: [(); 16] = [(); TOKEN_RECORD_SIZE];
@@ -63,6 +65,14 @@ pub enum DictionaryParseError {
     },
     #[error("failed to borrow the token section as 16-byte records")]
     InvalidTokenLayout,
+    #[error(
+        "invalid token range decoded from trie value: start={start}, count={count}, lexicon_size={lexicon_size}"
+    )]
+    InvalidTokenRange {
+        start: usize,
+        count: usize,
+        lexicon_size: usize,
+    },
 }
 
 /// On-disk dictionary kind values used by MeCab.
@@ -91,6 +101,40 @@ pub struct DictionarySectionOffsets {
     pub token_start: usize,
     pub feature_start: usize,
     pub end: usize,
+}
+
+/// Decoded Darts result value used by MeCab to reference token ranges.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DictionaryTrieValue {
+    raw: u32,
+    token_start: usize,
+    token_count: usize,
+}
+
+impl DictionaryTrieValue {
+    pub fn decode(raw: u32) -> Self {
+        Self {
+            raw,
+            token_start: (raw >> TRIE_VALUE_TOKEN_INDEX_SHIFT) as usize,
+            token_count: (raw & TRIE_VALUE_COUNT_MASK) as usize,
+        }
+    }
+
+    pub fn raw(&self) -> u32 {
+        self.raw
+    }
+
+    pub fn token_start(&self) -> usize {
+        self.token_start
+    }
+
+    pub fn token_count(&self) -> usize {
+        self.token_count
+    }
+
+    pub fn token_end(&self) -> Option<usize> {
+        self.token_start.checked_add(self.token_count)
+    }
 }
 
 /// Fixed 72-byte header written at the beginning of MeCab `.dic` files.
@@ -377,6 +421,60 @@ impl<'a> DictionaryView<'a> {
         self.trie_bytes
     }
 
+    pub fn decode_trie_value(
+        &self,
+        value: u32,
+    ) -> Result<DictionaryTrieValue, DictionaryParseError> {
+        let decoded = DictionaryTrieValue::decode(value);
+        let Some(token_end) = decoded.token_end() else {
+            return Err(DictionaryParseError::InvalidTokenRange {
+                start: decoded.token_start(),
+                count: decoded.token_count(),
+                lexicon_size: self.tokens.len(),
+            });
+        };
+
+        if decoded.token_count() == 0 || token_end > self.tokens.len() {
+            return Err(DictionaryParseError::InvalidTokenRange {
+                start: decoded.token_start(),
+                count: decoded.token_count(),
+                lexicon_size: self.tokens.len(),
+            });
+        }
+
+        Ok(decoded)
+    }
+
+    pub fn tokens_for_trie_value(
+        &self,
+        value: u32,
+    ) -> Result<&'a [RawToken], DictionaryParseError> {
+        let decoded = self.decode_trie_value(value)?;
+        self.tokens_for_decoded_trie_value(decoded)
+    }
+
+    pub fn tokens_for_decoded_trie_value(
+        &self,
+        decoded: DictionaryTrieValue,
+    ) -> Result<&'a [RawToken], DictionaryParseError> {
+        let token_end = decoded
+            .token_end()
+            .ok_or(DictionaryParseError::InvalidTokenRange {
+                start: decoded.token_start(),
+                count: decoded.token_count(),
+                lexicon_size: self.tokens.len(),
+            })?;
+        if decoded.token_count() == 0 || token_end > self.tokens.len() {
+            return Err(DictionaryParseError::InvalidTokenRange {
+                start: decoded.token_start(),
+                count: decoded.token_count(),
+                lexicon_size: self.tokens.len(),
+            });
+        }
+
+        Ok(&self.tokens[decoded.token_start()..token_end])
+    }
+
     pub fn tokens(&self) -> &'a [RawToken] {
         self.tokens
     }
@@ -494,6 +592,50 @@ mod tests {
         assert_eq!(view.tokens()[0].word_cost(), -123);
         assert_eq!(view.tokens()[1].feature_offset(), 4);
         assert_eq!(view.feature_bytes(), feature_bytes);
+    }
+
+    #[test]
+    fn decodes_trie_values_into_token_ranges() {
+        let trie_bytes = [0_u8; DARTS_UNIT_SIZE * 2];
+        let token_bytes = handcrafted_token_bytes();
+        let feature_bytes = b"foo\0bar\0";
+        let bytes = build_dictionary_bytes(0, 2, &trie_bytes, &token_bytes, feature_bytes, "UTF-8");
+
+        let view = DictionaryView::parse(&bytes).expect("handcrafted dictionary should parse");
+        let decoded = view
+            .decode_trie_value((1_u32 << TRIE_VALUE_TOKEN_INDEX_SHIFT) | 1)
+            .expect("trie value should decode");
+        let tokens = view
+            .tokens_for_decoded_trie_value(decoded)
+            .expect("decoded trie value should resolve");
+
+        assert_eq!(decoded.raw(), 0x0101);
+        assert_eq!(decoded.token_start(), 1);
+        assert_eq!(decoded.token_count(), 1);
+        assert_eq!(tokens.len(), 1);
+        assert_eq!(tokens[0].part_of_speech_id(), 22);
+    }
+
+    #[test]
+    fn rejects_out_of_bounds_trie_values() {
+        let trie_bytes = [0_u8; DARTS_UNIT_SIZE * 2];
+        let token_bytes = handcrafted_token_bytes();
+        let feature_bytes = b"foo\0bar\0";
+        let bytes = build_dictionary_bytes(0, 2, &trie_bytes, &token_bytes, feature_bytes, "UTF-8");
+
+        let view = DictionaryView::parse(&bytes).expect("handcrafted dictionary should parse");
+        let error = view
+            .tokens_for_trie_value((2_u32 << TRIE_VALUE_TOKEN_INDEX_SHIFT) | 1)
+            .expect_err("out-of-bounds trie value must be rejected");
+
+        assert!(matches!(
+            error,
+            DictionaryParseError::InvalidTokenRange {
+                start: 2,
+                count: 1,
+                lexicon_size: 2,
+            }
+        ));
     }
 
     #[test]

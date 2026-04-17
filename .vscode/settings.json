@@ -4,6 +4,10 @@
         "printf": true,
         "cargo tree": true,
         "cargo fmt": true,
-        "cargo test": true
+        "cargo test": true,
+        "/^cd /home/tomokane/mecab-dic-converter && python3 - <<'PY'\nimport pathlib, struct\npath = pathlib\\.Path\\('mecab-dicts/unidic-novel-v202512/unk\\.dic'\\)\nwith path\\.open\\('rb'\\) as f:\n    header = f\\.read\\(72\\)\n    fields = struct\\.unpack\\('<10I32s', header\\)\n    dsize = fields\\[6\\]\n    tsize = fields\\[7\\]\n    fsize = fields\\[8\\]\n    data = f\\.read\\(dsize\\)\n    units = \\[struct\\.unpack_from\\('<II', data, i\\) for i in range\\(0, min\\(32, len\\(data\\)\\), 8\\)\\]\nprint\\('dsize', dsize, 'tsize', tsize, 'fsize', fsize\\)\nprint\\('first_units', units\\)\nPY$/": {
+            "approve": true,
+            "matchCommandLine": true
+        }
     }
 }
