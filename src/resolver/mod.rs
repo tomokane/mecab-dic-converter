@@ -1,0 +1,1 @@
+//! Resolver stage placeholder.
