@@ -10,6 +10,8 @@ use thiserror::Error;
 use zerocopy::byteorder::little_endian::{I16, U16, U32};
 use zerocopy::{AsBytes, FromBytes, FromZeroes, Unaligned};
 
+use crate::decoder::darts::{DartsSearchError, DartsSearchResult, DartsUnitView};
+
 pub const DICTIONARY_MAGIC_ID: u32 = 0xef718f77;
 pub const DIC_VERSION: u32 = 102;
 pub const DICTIONARY_MIN_FILE_SIZE: usize = 100;
@@ -65,6 +67,10 @@ pub enum DictionaryParseError {
     },
     #[error("failed to borrow the token section as 16-byte records")]
     InvalidTokenLayout,
+    #[error("failed to borrow the trie section as Darts units")]
+    InvalidTrieLayout,
+    #[error(transparent)]
+    TrieSearch(#[from] DartsSearchError),
     #[error(
         "invalid token range decoded from trie value: start={start}, count={count}, lexicon_size={lexicon_size}"
     )]
@@ -72,6 +78,16 @@ pub enum DictionaryParseError {
         start: usize,
         count: usize,
         lexicon_size: usize,
+    },
+    #[error("invalid feature offset {offset} for a feature buffer of {feature_size} bytes")]
+    InvalidFeatureOffset { offset: usize, feature_size: usize },
+    #[error("missing NUL terminator for feature string starting at offset {offset}")]
+    UnterminatedFeature { offset: usize },
+    #[error("invalid UTF-8 in the feature string at offset {offset}: {source}")]
+    InvalidFeatureText {
+        offset: usize,
+        #[source]
+        source: str::Utf8Error,
     },
 }
 
@@ -134,6 +150,28 @@ impl DictionaryTrieValue {
 
     pub fn token_end(&self) -> Option<usize> {
         self.token_start.checked_add(self.token_count)
+    }
+}
+
+/// Dictionary search result with both trie payload and resolved token slice.
+#[derive(Clone, Debug)]
+pub struct DictionarySearchResult<'a> {
+    trie_value: DictionaryTrieValue,
+    match_length: usize,
+    tokens: &'a [RawToken],
+}
+
+impl<'a> DictionarySearchResult<'a> {
+    pub fn trie_value(&self) -> DictionaryTrieValue {
+        self.trie_value
+    }
+
+    pub fn match_length(&self) -> usize {
+        self.match_length
+    }
+
+    pub fn tokens(&self) -> &'a [RawToken] {
+        self.tokens
     }
 }
 
@@ -288,6 +326,7 @@ pub struct DictionaryView<'a> {
     header: &'a RawDictionaryHeader,
     section_offsets: DictionarySectionOffsets,
     trie_bytes: &'a [u8],
+    trie: DartsUnitView<'a>,
     tokens: &'a [RawToken],
     feature_bytes: &'a [u8],
     charset: &'a str,
@@ -381,6 +420,8 @@ impl<'a> DictionaryView<'a> {
         }
 
         let trie_bytes = &bytes[trie_start..token_start];
+        let trie = DartsUnitView::from_bytes(trie_bytes)
+            .map_err(|_| DictionaryParseError::InvalidTrieLayout)?;
         let token_bytes = &bytes[token_start..feature_start];
         let tokens =
             RawToken::slice_from(token_bytes).ok_or(DictionaryParseError::InvalidTokenLayout)?;
@@ -395,6 +436,7 @@ impl<'a> DictionaryView<'a> {
                 end,
             },
             trie_bytes,
+            trie,
             tokens,
             feature_bytes,
             charset,
@@ -419,6 +461,32 @@ impl<'a> DictionaryView<'a> {
 
     pub fn trie_bytes(&self) -> &'a [u8] {
         self.trie_bytes
+    }
+
+    pub fn trie(&self) -> DartsUnitView<'a> {
+        self.trie
+    }
+
+    pub fn exact_match_search(
+        &self,
+        key: &[u8],
+    ) -> Result<Option<DictionarySearchResult<'a>>, DictionaryParseError> {
+        let result = self.trie.exact_match_search(key)?;
+        self.map_search_result(result)
+    }
+
+    pub fn common_prefix_search(
+        &self,
+        key: &[u8],
+    ) -> Result<Vec<DictionarySearchResult<'a>>, DictionaryParseError> {
+        let results = self.trie.common_prefix_search(key)?;
+        results
+            .into_iter()
+            .map(|result| {
+                self.map_search_result(Some(result))
+                    .map(|mapped| mapped.expect("search result should exist"))
+            })
+            .collect()
     }
 
     pub fn decode_trie_value(
@@ -481,6 +549,44 @@ impl<'a> DictionaryView<'a> {
 
     pub fn feature_bytes(&self) -> &'a [u8] {
         self.feature_bytes
+    }
+
+    pub fn feature_for_token(&self, token: &RawToken) -> Result<&'a str, DictionaryParseError> {
+        let offset = usize::try_from(token.feature_offset()).map_err(|_| {
+            DictionaryParseError::InvalidFeatureOffset {
+                offset: usize::MAX,
+                feature_size: self.feature_bytes.len(),
+            }
+        })?;
+        let bytes =
+            self.feature_bytes
+                .get(offset..)
+                .ok_or(DictionaryParseError::InvalidFeatureOffset {
+                    offset,
+                    feature_size: self.feature_bytes.len(),
+                })?;
+        let end = bytes
+            .iter()
+            .position(|byte| *byte == 0)
+            .ok_or(DictionaryParseError::UnterminatedFeature { offset })?;
+        str::from_utf8(&bytes[..end])
+            .map_err(|source| DictionaryParseError::InvalidFeatureText { offset, source })
+    }
+
+    fn map_search_result(
+        &self,
+        result: Option<DartsSearchResult>,
+    ) -> Result<Option<DictionarySearchResult<'a>>, DictionaryParseError> {
+        let Some(result) = result else {
+            return Ok(None);
+        };
+        let trie_value = self.decode_trie_value(result.value())?;
+        let tokens = self.tokens_for_decoded_trie_value(trie_value)?;
+        Ok(Some(DictionarySearchResult {
+            trie_value,
+            match_length: result.length(),
+            tokens,
+        }))
     }
 }
 
@@ -617,6 +723,27 @@ mod tests {
     }
 
     #[test]
+    fn resolves_feature_strings_from_tokens() {
+        let trie_bytes = [0_u8; DARTS_UNIT_SIZE * 2];
+        let token_bytes = handcrafted_token_bytes();
+        let feature_bytes = b"foo\0bar\0";
+        let bytes = build_dictionary_bytes(0, 2, &trie_bytes, &token_bytes, feature_bytes, "UTF-8");
+
+        let view = DictionaryView::parse(&bytes).expect("handcrafted dictionary should parse");
+
+        assert_eq!(
+            view.feature_for_token(&view.tokens()[0])
+                .expect("first token feature should decode"),
+            "foo"
+        );
+        assert_eq!(
+            view.feature_for_token(&view.tokens()[1])
+                .expect("second token feature should decode"),
+            "bar"
+        );
+    }
+
+    #[test]
     fn rejects_out_of_bounds_trie_values() {
         let trie_bytes = [0_u8; DARTS_UNIT_SIZE * 2];
         let token_bytes = handcrafted_token_bytes();
@@ -702,6 +829,20 @@ mod tests {
                 end: 5815,
             }
         );
+
+        let exact = view
+            .exact_match_search(b"NUMERIC")
+            .expect("exact match should succeed")
+            .expect("NUMERIC should exist in unk.dic");
+        assert_eq!(exact.match_length(), 7);
+        assert!(!exact.tokens().is_empty());
+
+        let prefixes = view
+            .common_prefix_search(b"ALPHAX")
+            .expect("common prefix search should succeed");
+        assert_eq!(prefixes.len(), 1);
+        assert_eq!(prefixes[0].match_length(), 5);
+        assert!(!prefixes[0].tokens().is_empty());
     }
 
     #[test]

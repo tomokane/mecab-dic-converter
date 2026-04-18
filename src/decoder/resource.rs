@@ -9,7 +9,9 @@ use thiserror::Error;
 use crate::decoder::dic::{DictionaryFile, DictionaryKind, DictionaryParseError, DictionaryView};
 
 pub const DICRC_FILE_NAME: &str = "dicrc";
+pub const SYS_DIC_FILE_NAME: &str = "sys.dic";
 pub const UNK_DIC_FILE_NAME: &str = "unk.dic";
+pub const DEFAULT_MAX_GROUPING_SIZE: usize = 24;
 
 /// Errors raised while loading dictionary resources around compiled `.dic` files.
 #[derive(Debug, Error)]
@@ -22,6 +24,8 @@ pub enum DictionaryResourceError {
     },
     #[error("invalid dicrc line {line_number}: {line}")]
     InvalidConfigLine { line_number: usize, line: String },
+    #[error("invalid dicrc value for {key}: {value}")]
+    InvalidConfigValue { key: String, value: String },
     #[error("failed to parse unknown dictionary {path}: {source}")]
     Dictionary {
         path: PathBuf,
@@ -103,6 +107,24 @@ impl DictionaryConfig {
     pub fn unk_feature(&self) -> Option<&str> {
         self.get("unk-feature")
     }
+
+    pub fn max_grouping_size(&self) -> Result<Option<usize>, DictionaryResourceError> {
+        self.parse_usize("max-grouping-size")
+    }
+
+    fn parse_usize(&self, key: &str) -> Result<Option<usize>, DictionaryResourceError> {
+        let Some(value) = self.get(key) else {
+            return Ok(None);
+        };
+
+        value
+            .parse::<usize>()
+            .map(Some)
+            .map_err(|_| DictionaryResourceError::InvalidConfigValue {
+                key: key.to_owned(),
+                value: value.to_owned(),
+            })
+    }
 }
 
 /// Minimal loader that connects `dicrc` with the compiled `unk.dic` artifact.
@@ -165,6 +187,10 @@ impl UnknownDictionaryResources {
         self.config.unk_feature()
     }
 
+    pub fn max_grouping_size(&self) -> Result<Option<usize>, DictionaryResourceError> {
+        self.config.max_grouping_size()
+    }
+
     pub fn unknown_dictionary(&self) -> Result<DictionaryView<'_>, DictionaryResourceError> {
         let view = self.unknown_dictionary_file.parse().map_err(|source| {
             DictionaryResourceError::Dictionary {
@@ -199,6 +225,21 @@ mod tests {
         assert_eq!(config.dictionary_charset(), Some("utf8"));
         assert_eq!(config.bos_feature(), Some("BOS/EOS,*"));
         assert_eq!(config.unk_feature(), Some("UNKNOWN"));
+        assert_eq!(
+            config
+                .max_grouping_size()
+                .expect("max-grouping-size should parse"),
+            None
+        );
+
+        let config = DictionaryConfig::parse_str("max-grouping-size = 10\n")
+            .expect("numeric dicrc value should parse");
+        assert_eq!(
+            config
+                .max_grouping_size()
+                .expect("max-grouping-size should parse"),
+            Some(10)
+        );
     }
 
     #[test]
@@ -238,6 +279,12 @@ mod tests {
                 .is_some_and(|feature| feature.starts_with("BOS/EOS"))
         );
         assert_eq!(resources.unk_feature(), None);
+        assert_eq!(
+            resources
+                .max_grouping_size()
+                .expect("checked-in max-grouping-size should parse"),
+            Some(10)
+        );
         assert_eq!(view.kind(), Some(DictionaryKind::Unknown));
         assert_eq!(view.header().version(), DIC_VERSION);
     }
