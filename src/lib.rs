@@ -14,6 +14,10 @@ pub use decoder::dic::{
     RawDictionaryHeader, RawToken, TOKEN_RECORD_SIZE, TRIE_VALUE_COUNT_MASK,
     TRIE_VALUE_TOKEN_INDEX_SHIFT,
 };
+pub use decoder::matrix::{
+    MATRIX_FILE_NAME, MATRIX_HEADER_SIZE, MatrixFile, MatrixParseError, MatrixView,
+    RawMatrixHeader,
+};
 pub use decoder::normal::{NormalWordCandidate, NormalWordDecodeError, NormalWordDecoder};
 pub use decoder::resource::{
     DEFAULT_MAX_GROUPING_SIZE, DICRC_FILE_NAME, DictionaryConfig, DictionaryResourceError,
@@ -23,7 +27,11 @@ pub use decoder::unknown::{
     UnknownCategoryMapping, UnknownWordDecodeError, UnknownWordDecoder, UnknownWordLookup,
 };
 pub use resolver::{
+    CharCategoryAttributes, CharCategoryDefinition, CharDefDocument, CharDefExportError,
+    CharDefResolver, CharRangeMapping, build_char_def_document, render_char_def_document,
     DEFAULT_DEBUG_FEATURE_FIELD_NAMES, DebugCsvHeader, DebugCsvResolver, DebugCsvResolverError,
     DebugCsvRow, DebugDictionaryCsvTarget, TokenCandidateSource, render_debug_csv_rows,
-    render_debug_csv_rows_with_header,
+    MatrixDefExportError, MatrixDefOutputMode, MatrixDefResolver,
+    render_debug_csv_rows_with_header, validate_matrix_against_dictionary,
+    write_char_def_document, write_matrix_def_from_views,
 };
