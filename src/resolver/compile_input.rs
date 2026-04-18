@@ -78,6 +78,7 @@ impl CompileInputResolver {
     ) -> Result<(), CompileInputExportError> {
         let dictionary = self.normal_decoder.system_dictionary()?;
         let mut remaining = limit;
+        let mut row_buffer = String::with_capacity(256);
 
         visit_dictionary_entries(&dictionary, |surface, _trie_value, tokens| {
             for token in tokens {
@@ -85,7 +86,13 @@ impl CompileInputResolver {
                     return Ok(());
                 }
 
-                write_mecab_csv_row(writer, surface, token, dictionary.feature_for_token(token)?)?;
+                write_mecab_csv_row(
+                    writer,
+                    &mut row_buffer,
+                    surface,
+                    token,
+                    dictionary.feature_for_token(token)?,
+                )?;
 
                 if let Some(count) = remaining.as_mut() {
                     *count = count.saturating_sub(1);
@@ -103,6 +110,7 @@ impl CompileInputResolver {
     ) -> Result<(), CompileInputExportError> {
         let dictionary = self.unknown_decoder.resources().unknown_dictionary()?;
         let mut remaining = limit;
+        let mut row_buffer = String::with_capacity(256);
 
         for mapping in self.unknown_decoder.category_mappings() {
             let tokens = dictionary.tokens_for_decoded_trie_value(mapping.trie_value())?;
@@ -113,6 +121,7 @@ impl CompileInputResolver {
 
                 write_mecab_csv_row(
                     writer,
+                    &mut row_buffer,
                     mapping.category_name(),
                     token,
                     dictionary.feature_for_token(token)?,
@@ -130,14 +139,15 @@ impl CompileInputResolver {
 
 fn write_mecab_csv_row<W: Write>(
     writer: &mut W,
+    row_buffer: &mut String,
     head_field: &str,
     token: &RawToken,
     feature: &str,
 ) -> Result<(), CompileInputExportError> {
-    let mut buffer = String::new();
-    write_csv_field_string(&mut buffer, head_field);
+    row_buffer.clear();
+    write_csv_field_string(row_buffer, head_field);
     let _ = writeln!(
-        buffer,
+        row_buffer,
         ",{},{},{},{}",
         token.left_context_id(),
         token.right_context_id(),
@@ -145,7 +155,7 @@ fn write_mecab_csv_row<W: Write>(
         feature,
     );
     writer
-        .write_all(buffer.as_bytes())
+        .write_all(row_buffer.as_bytes())
         .map_err(|source| CompileInputExportError::Io { source })
 }
 

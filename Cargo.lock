@@ -1055,6 +1055,7 @@ dependencies = [
  "env_logger",
  "log",
  "memmap2",
+ "rkyv",
  "thiserror 1.0.69",
  "vibrato-rkyv",
  "zerocopy 0.7.35",

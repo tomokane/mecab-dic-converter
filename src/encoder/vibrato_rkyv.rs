@@ -9,7 +9,7 @@ use vibrato_rkyv::{
     errors::VibratoError,
 };
 
-use crate::decoder::matrix::{MatrixParseError, MatrixView};
+use crate::decoder::matrix::MatrixView;
 use crate::resolver::{
     CharDefExportError, CharDefResolver, CompileInputExportError, CompileInputResolver,
     MatrixDefExportError, MatrixDefOutputMode, MatrixDefResolver,
@@ -17,6 +17,7 @@ use crate::resolver::{
 
 /// Default zstd compression level used by `vibrato-rkyv`'s compiler.
 pub const DEFAULT_ZSTD_COMPRESSION_LEVEL: i32 = 19;
+const DEFAULT_ZSTD_MAX_WORKERS: usize = 4;
 
 /// Errors raised while encoding reconstructed MeCab data into a `vibrato-rkyv` dictionary.
 #[derive(Debug, Error)]
@@ -107,12 +108,21 @@ impl VibratoRkyvEncoder {
         let dictionary = self.build_dictionary_inner()?;
         let mut encoder = zstd::Encoder::new(writer, compression_level)
             .map_err(|source| VibratoRkyvEncodeError::Io { source })?;
+        encoder
+            .multithread(default_zstd_worker_count())
+            .map_err(|source| VibratoRkyvEncodeError::Io { source })?;
         dictionary.write(&mut encoder)?;
         encoder
             .finish()
             .map_err(|source| VibratoRkyvEncodeError::Io { source })?;
         Ok(())
     }
+}
+
+fn default_zstd_worker_count() -> u32 {
+    std::thread::available_parallelism()
+        .map(|parallelism| parallelism.get().min(DEFAULT_ZSTD_MAX_WORKERS) as u32)
+        .unwrap_or(1)
 }
 
 fn build_dictionary_inner_from_sources(
@@ -133,8 +143,7 @@ struct MatrixDefReader<'a> {
     mode: MatrixDefOutputMode,
     pending: Vec<u8>,
     pending_offset: usize,
-    next_right_context_id: usize,
-    next_left_context_id: usize,
+    next_cost_index: usize,
     emitted_header: bool,
     finished: bool,
 }
@@ -146,8 +155,7 @@ impl<'a> MatrixDefReader<'a> {
             mode,
             pending: Vec::new(),
             pending_offset: 0,
-            next_right_context_id: 0,
-            next_left_context_id: 0,
+            next_cost_index: 0,
             emitted_header: false,
             finished: false,
         }
@@ -162,43 +170,37 @@ impl<'a> MatrixDefReader<'a> {
         self.pending_offset = 0;
 
         if !self.emitted_header {
-            self.pending = format!(
+            write!(
+                &mut self.pending,
                 "{} {}\n",
                 self.matrix.right_context_size(),
                 self.matrix.left_context_size(),
-            )
-            .into_bytes();
+            )?;
             self.emitted_header = true;
             return Ok(());
         }
 
-        while self.next_left_context_id < self.matrix.left_context_size() {
-            let right_context_id = self.next_right_context_id;
-            let left_context_id = self.next_left_context_id;
-            self.advance_cursor();
+        while self.next_cost_index < self.matrix.len() {
+            let row_index = self.next_cost_index;
+            self.next_cost_index += 1;
 
-            let cost = self
-                .matrix
-                .transition_cost(right_context_id, left_context_id)
-                .map_err(matrix_reader_io_error)?;
+            let cost = self.matrix.costs()[row_index].get();
             if !self.mode.includes(cost) {
                 continue;
             }
 
-            self.pending = format!("{right_context_id} {left_context_id} {cost}\n").into_bytes();
+            let right_context_size = self.matrix.right_context_size();
+            let right_context_id = row_index % right_context_size;
+            let left_context_id = row_index / right_context_size;
+            write!(
+                &mut self.pending,
+                "{right_context_id} {left_context_id} {cost}\n"
+            )?;
             return Ok(());
         }
 
         self.finished = true;
         Ok(())
-    }
-
-    fn advance_cursor(&mut self) {
-        self.next_right_context_id += 1;
-        if self.next_right_context_id == self.matrix.right_context_size() {
-            self.next_right_context_id = 0;
-            self.next_left_context_id += 1;
-        }
     }
 }
 
@@ -219,10 +221,6 @@ impl Read for MatrixDefReader<'_> {
         self.pending_offset += copy_len;
         Ok(copy_len)
     }
-}
-
-fn matrix_reader_io_error(source: MatrixParseError) -> io::Error {
-    io::Error::new(io::ErrorKind::InvalidData, source)
 }
 
 #[cfg(test)]

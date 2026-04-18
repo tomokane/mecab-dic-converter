@@ -16,8 +16,9 @@ env_logger = "0.11"
 
 # 変換先（rkyv 版 Vibrato）
 vibrato-rkyv = { version = "0.6.2", optional = true }
-zstd = { version = "0.13", optional = true }
+rkyv = { version = "0.8.15", features = ["pointer_width_64"], optional = true }
+zstd = { version = "0.13", optional = true, features = ["zstdmt"] }
 
 [features]
 default = []
-vibrato-export = ["dep:vibrato-rkyv", "dep:zstd"]
+vibrato-export = ["dep:vibrato-rkyv", "dep:rkyv", "dep:zstd"]
