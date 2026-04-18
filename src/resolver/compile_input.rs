@@ -13,6 +13,8 @@ use crate::decoder::normal::{NormalWordDecodeError, NormalWordDecoder};
 use crate::decoder::resource::DictionaryResourceError;
 use crate::decoder::unknown::{UnknownWordDecodeError, UnknownWordDecoder};
 
+const MIN_PROGRESS_UPDATE_ROWS: usize = 1;
+
 /// Errors raised while reconstructing `lex.csv` and `unk.def` from compiled artifacts.
 #[derive(Debug, Error)]
 pub enum CompileInputExportError {
@@ -71,14 +73,57 @@ impl CompileInputResolver {
         self.write_unk_def_with_limit(writer, None)
     }
 
+    pub(crate) fn write_lex_csv_with_progress<W>(
+        &self,
+        writer: &mut W,
+        progress: &mut impl FnMut(usize, usize),
+    ) -> Result<(), CompileInputExportError>
+    where
+        W: Write,
+    {
+        self.write_lex_csv_with_limit_and_progress(writer, None, progress)
+    }
+
+    pub(crate) fn write_unk_def_with_progress<W>(
+        &self,
+        writer: &mut W,
+        progress: &mut impl FnMut(usize, usize),
+    ) -> Result<(), CompileInputExportError>
+    where
+        W: Write,
+    {
+        self.write_unk_def_with_limit_and_progress(writer, None, progress)
+    }
+
     fn write_lex_csv_with_limit<W: Write>(
         &self,
         writer: &mut W,
         limit: Option<usize>,
     ) -> Result<(), CompileInputExportError> {
+        let mut noop_progress = |_: usize, _: usize| {};
+        self.write_lex_csv_with_limit_and_progress(writer, limit, &mut noop_progress)
+    }
+
+    fn write_lex_csv_with_limit_and_progress<W, P>(
+        &self,
+        writer: &mut W,
+        limit: Option<usize>,
+        progress: &mut P,
+    ) -> Result<(), CompileInputExportError>
+    where
+        W: Write,
+        P: FnMut(usize, usize),
+    {
         let dictionary = self.normal_decoder.system_dictionary()?;
         let mut remaining = limit;
         let mut row_buffer = String::with_capacity(256);
+        let total_rows = limit
+            .map(|row_limit| dictionary.tokens().len().min(row_limit))
+            .unwrap_or_else(|| dictionary.tokens().len());
+        let report_interval = progress_report_interval(total_rows);
+        let mut completed_rows = 0usize;
+
+        progress(0, total_rows);
 
         visit_dictionary_entries(&dictionary, |surface, _trie_value, tokens| {
             for token in tokens {
@@ -93,6 +138,13 @@ impl CompileInputResolver {
                     token,
                     dictionary.feature_for_token(token)?,
                 )?;
+                completed_rows += 1;
+                report_progress_if_needed(
+                    progress,
+                    completed_rows,
+                    total_rows,
+                    report_interval,
+                );
 
                 if let Some(count) = remaining.as_mut() {
                     *count = count.saturating_sub(1);
@@ -108,9 +160,28 @@ impl CompileInputResolver {
         writer: &mut W,
         limit: Option<usize>,
     ) -> Result<(), CompileInputExportError> {
+        let mut noop_progress = |_: usize, _: usize| {};
+        self.write_unk_def_with_limit_and_progress(writer, limit, &mut noop_progress)
+    }
+
+    fn write_unk_def_with_limit_and_progress<W, P>(
+        &self,
+        writer: &mut W,
+        limit: Option<usize>,
+        progress: &mut P,
+    ) -> Result<(), CompileInputExportError>
+    where
+        W: Write,
+        P: FnMut(usize, usize),
+    {
         let dictionary = self.unknown_decoder.resources().unknown_dictionary()?;
         let mut remaining = limit;
         let mut row_buffer = String::with_capacity(256);
+        let total_rows = total_unknown_rows(&self.unknown_decoder, &dictionary, limit)?;
+        let report_interval = progress_report_interval(total_rows);
+        let mut completed_rows = 0usize;
+
+        progress(0, total_rows);
 
         for mapping in self.unknown_decoder.category_mappings() {
             let tokens = dictionary.tokens_for_decoded_trie_value(mapping.trie_value())?;
@@ -126,6 +197,13 @@ impl CompileInputResolver {
                     token,
                     dictionary.feature_for_token(token)?,
                 )?;
+                completed_rows += 1;
+                report_progress_if_needed(
+                    progress,
+                    completed_rows,
+                    total_rows,
+                    report_interval,
+                );
 
                 if let Some(count) = remaining.as_mut() {
                     *count = count.saturating_sub(1);
@@ -134,6 +212,54 @@ impl CompileInputResolver {
         }
 
         Ok(())
+    }
+}
+
+fn total_unknown_rows(
+    unknown_decoder: &UnknownWordDecoder,
+    dictionary: &DictionaryView<'_>,
+    limit: Option<usize>,
+) -> Result<usize, CompileInputExportError> {
+    let mut total_rows = 0usize;
+    for mapping in unknown_decoder.category_mappings() {
+        total_rows += dictionary
+            .tokens_for_decoded_trie_value(mapping.trie_value())?
+            .len();
+        if limit.is_some_and(|row_limit| total_rows >= row_limit) {
+            return Ok(limit.unwrap_or(total_rows));
+        }
+    }
+
+    Ok(limit.map(|row_limit| total_rows.min(row_limit)).unwrap_or(total_rows))
+}
+
+fn progress_report_interval(total_rows: usize) -> usize {
+    (total_rows / 100).max(MIN_PROGRESS_UPDATE_ROWS)
+}
+
+fn report_progress<P>(
+    progress: &mut P,
+    completed_rows: usize,
+    total_rows: usize,
+) where
+    P: FnMut(usize, usize),
+{
+    progress(completed_rows, total_rows);
+}
+
+fn report_progress_if_needed<P>(
+    progress: &mut P,
+    completed_rows: usize,
+    total_rows: usize,
+    report_interval: usize,
+) where
+    P: FnMut(usize, usize),
+{
+    if completed_rows == total_rows
+        || completed_rows % report_interval == 0
+        || completed_rows == MIN_PROGRESS_UPDATE_ROWS
+    {
+        report_progress(progress, completed_rows, total_rows);
     }
 }
 

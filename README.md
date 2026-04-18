@@ -1,0 +1,282 @@
+# mecab-dic-converter
+
+MeCab 用のコンパイル済み辞書を読み取り、解析・再構成し、最終的に Vibrato で使える辞書へ変換するための Rust crate です。
+
+現時点では、UTF-8 の compiled MeCab 0.996 系辞書を対象にしています。ワークスペースには検証用として `mecab-dicts/unidic-novel-v202512` が含まれており、この辞書を既定値として各 example を実行できます。
+
+## できること
+
+- `sys.dic` / `unk.dic` / `matrix.bin` / `char.bin` / `dicrc` のパース
+- compiled 辞書から `lex.csv` / `unk.def` / `char.def` / `matrix.def` 相当の再構成
+- 辞書全体 CSV や lookup 結果 CSV のデバッグ出力
+- `vibrato-rkyv` 形式の `system.dic.zst` 生成
+- MeCab と Vibrato の形態素解析結果比較
+
+## 現在のスコープ
+
+- 対象は UTF-8 の compiled MeCab 0.996 辞書に限定しています
+- `decoder -> resolver -> encoder` の分離を前提に実装しています
+- フル辞書の `system.dic.zst` 生成は動作します
+- UniDic 全件での MeCab / Vibrato 完全一致はまだ調整中です
+
+## 前提環境
+
+- Rust / Cargo
+- Linux などの POSIX 環境を推奨
+- MeCab CLI 比較 example を使う場合は `mecab` コマンドが必要
+
+比較 example 以外は、基本的にこのリポジトリ内の辞書ファイルだけで動かせます。
+
+## セットアップ
+
+依存解決と基本テストは次で確認できます。
+
+```bash
+cargo test
+```
+
+`vibrato-rkyv` への変換機能を使う場合は `vibrato-export` feature を有効にします。
+
+```bash
+cargo test --features vibrato-export
+```
+
+## クイックスタート
+
+### 1. lookup 結果を CSV で見る
+
+入力文字列に対して、辞書引き結果を MeCab 風の CSV で表示します。
+
+```bash
+cargo run --example dump_lookup_csv -- 京都東京都
+```
+
+辞書ルートを明示する場合:
+
+```bash
+cargo run --example dump_lookup_csv -- mecab-dicts/unidic-novel-v202512 京都東京都
+```
+
+### 2. 辞書全体を CSV でダンプする
+
+`system` / `unknown` / `both` を指定できます。省略時は `both` です。
+
+```bash
+cargo run --example dump_dictionary_csv -- both > target/dictionary.csv
+```
+
+```bash
+cargo run --example dump_dictionary_csv -- mecab-dicts/unidic-novel-v202512 system > target/system.csv
+```
+
+### 3. `char.def` と `matrix.def` を再構成する
+
+```bash
+cargo run --example dump_char_def > target/char.def
+```
+
+```bash
+cargo run --example dump_matrix_def -- nonzero > target/matrix.def
+```
+
+`dump_matrix_def` の第 2 引数は `all` または `nonzero` です。省略時は `nonzero` です。
+
+## Vibrato 辞書を作る
+
+フル辞書の `system.dic.zst` を生成します。大きい辞書では debug build がかなり遅いので、release build を推奨します。
+
+```bash
+cargo run --release --example build_system_dic_zst --features vibrato-export -- \
+  mecab-dicts/unidic-novel-v202512 \
+  target/system-full.dic.zst
+```
+
+引数を省略すると、辞書ルートは `mecab-dicts/unidic-novel-v202512`、出力先は `system.dic.zst` になります。
+
+現在の検証環境では、checked-in UniDic のフル変換はおおむね次の規模です。
+
+- 所要時間: 約 9 分
+- 出力サイズ: 約 968 MB
+- 最大 RSS: 約 7.8 GB
+
+値は実行環境に依存します。
+
+zstd 圧縮 worker 数は既定で利用可能 CPU 数と 8 の小さい方を使います。必要なら `MECAB_DIC_CONVERTER_ZSTD_WORKERS` で上書きできます。
+
+```bash
+MECAB_DIC_CONVERTER_ZSTD_WORKERS=16 \
+cargo run --release --example build_system_dic_zst --features vibrato-export -- \
+  mecab-dicts/unidic-novel-v202512 \
+  target/system-full.dic.zst
+```
+
+## MeCab と Vibrato を比較する
+
+### 小さなテキストだけで部分辞書を組んで比較する
+
+入力テキストに必要な語だけを拾って小さな辞書を in-memory で組み、MeCab と比較します。
+
+```bash
+cargo run --release --example compare_mecab_vibrato --features vibrato-export -- 京都東京都
+```
+
+### フル辞書で比較する
+
+フル辞書 artifact があればそれを使い、なければ in-memory build にフォールバックして比較します。
+
+```bash
+cargo run --release --example compare_mecab_vibrato_full --features vibrato-export -- \
+  mecab-dicts/unidic-novel-v202512 \
+  target/system-full.dic.zst \
+  samples/takekurabe.txt \
+  50
+```
+
+出力は `target/*.mecab.tsv` と `target/*.vibrato.tsv` に保存されます。
+
+## ライブラリとして使う
+
+この crate は大きく 3 層に分かれています。
+
+- `decoder`: compiled バイナリをそのまま読む層
+- `resolver`: `lex.csv` や `matrix.def` 相当を再構成する層
+- `encoder`: Vibrato 向け辞書へ変換する層
+
+最小の利用例は次のようになります。
+
+```rust
+use std::{fs::File, path::Path};
+
+use mecab_dic_converter::{CharDefResolver, CompileInputResolver, MatrixDefResolver};
+
+#[cfg(feature = "vibrato-export")]
+use mecab_dic_converter::VibratoRkyvEncoder;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let root = Path::new("mecab-dicts/unidic-novel-v202512");
+
+    let compile_inputs = CompileInputResolver::open(root)?;
+    let mut lex_csv = Vec::new();
+    compile_inputs.write_lex_csv(&mut lex_csv)?;
+
+    let char_def = CharDefResolver::open(root)?;
+    let matrix_def = MatrixDefResolver::open(root)?;
+
+    let _ = (char_def, matrix_def);
+
+    #[cfg(feature = "vibrato-export")]
+    {
+        let encoder = VibratoRkyvEncoder::open(root)?;
+        let file = File::create("system.dic.zst")?;
+        encoder.write_dictionary_zstd(file)?;
+    }
+
+    Ok(())
+}
+```
+
+公開 API は `src/lib.rs` から re-export しています。
+
+変換進捗を UI に流したい場合は、`write_dictionary_zstd_with_progress(...)` を使うと callback で stage ごとの進捗を受け取れます。
+
+checked-in の `build_system_dic_zst.rs` example もこの progress API を使うようにしてあり、実行すると stderr に現在の stage と進捗率が表示されます。
+
+```rust
+use std::{fs::File, path::Path};
+
+use mecab_dic_converter::{
+  VibratoRkyvEncodeStage, VibratoRkyvEncodeProgress, VibratoRkyvEncoder,
+};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+  let root = Path::new("mecab-dicts/unidic-novel-v202512");
+  let encoder = VibratoRkyvEncoder::open(root)?;
+  let file = File::create("system.dic.zst")?;
+
+  encoder.write_dictionary_zstd_with_progress(file, |progress: VibratoRkyvEncodeProgress| {
+    let stage = match progress.stage() {
+      VibratoRkyvEncodeStage::ReconstructLexCsv => "lex.csv",
+      VibratoRkyvEncodeStage::ReconstructCharDef => "char.def",
+      VibratoRkyvEncodeStage::ReconstructUnkDef => "unk.def",
+      VibratoRkyvEncodeStage::BuildDictionary => "dictionary build",
+      VibratoRkyvEncodeStage::BuildMatrixConnector => "matrix connector",
+      VibratoRkyvEncodeStage::SerializeDictionary => "serialize",
+      VibratoRkyvEncodeStage::CompressDictionary => "zstd",
+      VibratoRkyvEncodeStage::Finished => "finished",
+    };
+
+    if let Some(fraction) = progress.fraction() {
+      eprintln!("{stage}: {:.1}%", fraction * 100.0);
+    } else {
+      eprintln!("{stage}: in progress");
+    }
+  })?;
+
+  Ok(())
+}
+```
+
+desktop app 側で closure を避けたい場合は、標準の `std::sync::mpsc::Sender` をそのまま渡せる sender wrapper も使えます。receiver が先に閉じても変換処理自体は継続します。
+
+```rust
+use std::{fs::File, path::Path, sync::mpsc};
+
+use mecab_dic_converter::{VibratoRkyvEncodeStage, VibratoRkyvEncoder};
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+  let root = Path::new("mecab-dicts/unidic-novel-v202512");
+  let encoder = VibratoRkyvEncoder::open(root)?;
+  let file = File::create("system.dic.zst")?;
+  let (sender, receiver) = mpsc::channel();
+
+  std::thread::spawn(move || {
+    while let Ok(progress) = receiver.recv() {
+      if progress.stage() == VibratoRkyvEncodeStage::Finished {
+        break;
+      }
+      eprintln!(
+        "{:?}: {} / {:?}",
+        progress.stage(),
+        progress.completed(),
+        progress.total(),
+      );
+    }
+  });
+
+  encoder.write_dictionary_zstd_with_progress_sender(file, &sender)?;
+  Ok(())
+}
+```
+
+`ReconstructLexCsv` / `ReconstructUnkDef` / `BuildMatrixConnector` / `CompressDictionary` は determinate progress を返します。`BuildMatrixConnector` は `matrix.bin` から dense な connector data を直接組み立てる段階です。`BuildDictionary` も以前の開始・完了だけではなく、`lex.csv` parse、lexicon index 構築、検証などの途中経過を返すようになりました。なお `BuildDictionary` の `unit` と `total` は sub-phase ごとに切り替わるため、UI 側では `stage` だけでなく `unit` も見て扱う前提です。
+
+## example 一覧
+
+- `build_system_dic_zst.rs`: フル辞書を `system.dic.zst` に変換し、stderr に進捗を表示
+- `compare_mecab_vibrato.rs`: 部分辞書で MeCab / Vibrato を比較
+- `compare_mecab_vibrato_full.rs`: フル辞書で MeCab / Vibrato を比較
+- `dump_char_def.rs`: `char.def` を再構成して標準出力へ出す
+- `dump_dictionary_csv.rs`: 辞書全体 CSV を出力
+- `dump_lookup_csv.rs`: 入力文字列に対する候補 CSV を出力
+- `dump_matrix_def.rs`: `matrix.def` を再構成して標準出力へ出す
+- `profile_build_stages.rs`: 再構成 / builder / zstd 圧縮の段階別時間を計測
+
+## 既知の制約
+
+- 対象外のエンコーディングや MeCab バージョンには未対応です
+- `vibrato-rkyv` はこの repo では vendor patch されており、`matrix.bin` から dense な matrix costs を直接 builder に渡しています
+- フル辞書変換はメモリ使用量が大きめです
+- checked-in UniDic での full comparison には未解決の差分が残っています
+
+## よく使うコマンド
+
+```bash
+cargo test
+cargo test --features vibrato-export
+cargo run --example dump_lookup_csv -- 京都東京都
+cargo run --example dump_dictionary_csv -- both > target/dictionary.csv
+cargo run --example dump_char_def > target/char.def
+cargo run --example dump_matrix_def -- nonzero > target/matrix.def
+cargo run --release --example build_system_dic_zst --features vibrato-export -- mecab-dicts/unidic-novel-v202512 target/system-full.dic.zst
+cargo run --release --example compare_mecab_vibrato_full --features vibrato-export -- mecab-dicts/unidic-novel-v202512 target/system-full.dic.zst samples/takekurabe.txt 50
+```

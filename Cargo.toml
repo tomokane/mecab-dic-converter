@@ -22,3 +22,7 @@ zstd = { version = "0.13", optional = true, features = ["zstdmt"] }
 [features]
 default = []
 vibrato-export = ["dep:vibrato-rkyv", "dep:rkyv", "dep:zstd"]
+
+[patch.crates-io]
+vibrato-rkyv = { path = "vendor/vibrato-rkyv" }
+crawdad-rkyv = { path = "vendor/crawdad-rkyv" }

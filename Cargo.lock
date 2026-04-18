@@ -275,8 +275,6 @@ dependencies = [
 [[package]]
 name = "crawdad-rkyv"
 version = "0.4.0-rkyv.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "320b8e73b919dc92070dc4abc789a8ae043d27a5b00ed39d6bea8d9c66857f68"
 dependencies = [
  "rkyv",
 ]
@@ -2202,8 +2200,6 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 [[package]]
 name = "vibrato-rkyv"
 version = "0.6.13"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4d32fa58c8d205cc161d24e349682f8dbd35b2358e94dcccfed066ab3fbf769a"
 dependencies = [
  "crawdad-rkyv",
  "csv-core",

@@ -3,7 +3,10 @@ pub mod encoder;
 pub mod resolver;
 
 #[cfg(feature = "vibrato-export")]
-pub use encoder::{DEFAULT_ZSTD_COMPRESSION_LEVEL, VibratoRkyvEncodeError, VibratoRkyvEncoder};
+pub use encoder::{
+    DEFAULT_ZSTD_COMPRESSION_LEVEL, VibratoRkyvEncodeError, VibratoRkyvEncodeProgress,
+    VibratoRkyvEncodeProgressUnit, VibratoRkyvEncodeStage, VibratoRkyvEncoder,
+};
 
 pub use decoder::char_property::{
     CHAR_INFO_TABLE_LEN, CHAR_PROPERTY_FILE_NAME, CharPropertyFile, CharPropertyLookup,
