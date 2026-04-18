@@ -2,6 +2,9 @@ pub mod decoder;
 pub mod encoder;
 pub mod resolver;
 
+#[cfg(feature = "vibrato-export")]
+pub use encoder::{DEFAULT_ZSTD_COMPRESSION_LEVEL, VibratoRkyvEncodeError, VibratoRkyvEncoder};
+
 pub use decoder::char_property::{
     CHAR_INFO_TABLE_LEN, CHAR_PROPERTY_FILE_NAME, CharPropertyFile, CharPropertyLookup,
     CharPropertyParseError, CharPropertyView, CharTypeBoundary, DecodedCharInfo,
@@ -15,8 +18,7 @@ pub use decoder::dic::{
     TRIE_VALUE_TOKEN_INDEX_SHIFT,
 };
 pub use decoder::matrix::{
-    MATRIX_FILE_NAME, MATRIX_HEADER_SIZE, MatrixFile, MatrixParseError, MatrixView,
-    RawMatrixHeader,
+    MATRIX_FILE_NAME, MATRIX_HEADER_SIZE, MatrixFile, MatrixParseError, MatrixView, RawMatrixHeader,
 };
 pub use decoder::normal::{NormalWordCandidate, NormalWordDecodeError, NormalWordDecoder};
 pub use decoder::resource::{
@@ -28,10 +30,10 @@ pub use decoder::unknown::{
 };
 pub use resolver::{
     CharCategoryAttributes, CharCategoryDefinition, CharDefDocument, CharDefExportError,
-    CharDefResolver, CharRangeMapping, build_char_def_document, render_char_def_document,
+    CharDefResolver, CharRangeMapping, CompileInputExportError, CompileInputResolver,
     DEFAULT_DEBUG_FEATURE_FIELD_NAMES, DebugCsvHeader, DebugCsvResolver, DebugCsvResolverError,
-    DebugCsvRow, DebugDictionaryCsvTarget, TokenCandidateSource, render_debug_csv_rows,
-    MatrixDefExportError, MatrixDefOutputMode, MatrixDefResolver,
-    render_debug_csv_rows_with_header, validate_matrix_against_dictionary,
+    DebugCsvRow, DebugDictionaryCsvTarget, MatrixDefExportError, MatrixDefOutputMode,
+    MatrixDefResolver, TokenCandidateSource, build_char_def_document, render_char_def_document,
+    render_debug_csv_rows, render_debug_csv_rows_with_header, validate_matrix_against_dictionary,
     write_char_def_document, write_matrix_def_from_views,
 };

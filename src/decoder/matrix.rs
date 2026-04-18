@@ -82,12 +82,11 @@ impl MatrixFile {
             source,
         })?;
         // SAFETY: The mapping is read-only and the file descriptor outlives the map creation.
-        let mmap = unsafe { MmapOptions::new().map(&file) }.map_err(|source| {
-            MatrixParseError::Io {
+        let mmap =
+            unsafe { MmapOptions::new().map(&file) }.map_err(|source| MatrixParseError::Io {
                 path: path_ref.to_path_buf(),
                 source,
-            }
-        })?;
+            })?;
 
         Ok(Self { mmap })
     }
@@ -126,11 +125,13 @@ impl<'a> MatrixView<'a> {
             });
         }
         if bytes.len() % std::mem::size_of::<i16>() != 0 {
-            return Err(MatrixParseError::InvalidByteLength { actual: bytes.len() });
+            return Err(MatrixParseError::InvalidByteLength {
+                actual: bytes.len(),
+            });
         }
 
-        let header = RawMatrixHeader::ref_from_prefix(bytes)
-            .ok_or(MatrixParseError::InvalidHeaderLayout)?;
+        let header =
+            RawMatrixHeader::ref_from_prefix(bytes).ok_or(MatrixParseError::InvalidHeaderLayout)?;
         let right_context_size = usize::from(header.right_context_size());
         let left_context_size = usize::from(header.left_context_size());
         let expected = MATRIX_HEADER_SIZE + (right_context_size * left_context_size * 2);
@@ -178,7 +179,8 @@ impl<'a> MatrixView<'a> {
         right_context_id: usize,
         left_context_id: usize,
     ) -> Result<i16, MatrixParseError> {
-        if right_context_id >= self.right_context_size() || left_context_id >= self.left_context_size()
+        if right_context_id >= self.right_context_size()
+            || left_context_id >= self.left_context_size()
         {
             return Err(MatrixParseError::IndexOutOfRange {
                 right_context_id,

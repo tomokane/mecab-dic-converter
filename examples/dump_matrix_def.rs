@@ -63,9 +63,7 @@ fn parse_mode(value: &str) -> Option<MatrixDefOutputMode> {
 }
 
 fn usage_and_exit() -> ! {
-    eprintln!(
-        "usage: cargo run --example dump_matrix_def -- [dictionary_root] [all|nonzero]"
-    );
+    eprintln!("usage: cargo run --example dump_matrix_def -- [dictionary_root] [all|nonzero]");
     process::exit(2);
 }
 

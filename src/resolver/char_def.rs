@@ -16,18 +16,21 @@ use crate::decoder::char_property::{
 pub enum CharDefExportError {
     #[error(transparent)]
     CharProperty(#[from] CharPropertyParseError),
-    #[error("category index {default_type} is out of bounds for {category_count} categories at codepoint {codepoint:#06x}")]
+    #[error(
+        "category index {default_type} is out of bounds for {category_count} categories at codepoint {codepoint:#06x}"
+    )]
     InvalidDefaultType {
         codepoint: u16,
         default_type: usize,
         category_count: usize,
     },
-    #[error("type_bits for codepoint {codepoint:#06x} do not include its default_type {default_type}")]
-    MissingDefaultTypeBit {
-        codepoint: u16,
-        default_type: usize,
-    },
-    #[error("category {category_name} (default_type {default_type}) never appears as a default_type in char.bin")]
+    #[error(
+        "type_bits for codepoint {codepoint:#06x} do not include its default_type {default_type}"
+    )]
+    MissingDefaultTypeBit { codepoint: u16, default_type: usize },
+    #[error(
+        "category {category_name} (default_type {default_type}) never appears as a default_type in char.bin"
+    )]
     MissingCategoryDefinition {
         category_name: String,
         default_type: usize,
@@ -440,8 +443,14 @@ mod tests {
         assert_eq!(document.category_definitions().len(), 3);
         assert_eq!(document.category_definitions()[0].name(), "DEFAULT");
         assert_eq!(document.category_definitions()[1].name(), "SPACE");
-        assert_eq!(document.category_definitions()[2].attributes().invoke(), true);
-        assert_eq!(document.category_definitions()[2].attributes().group(), false);
+        assert_eq!(
+            document.category_definitions()[2].attributes().invoke(),
+            true
+        );
+        assert_eq!(
+            document.category_definitions()[2].attributes().group(),
+            false
+        );
         assert_eq!(document.category_definitions()[2].attributes().length(), 2);
 
         assert!(rendered.contains("DEFAULT\t0\t1\t0\n"));

@@ -7,7 +7,10 @@ use std::{
 use mecab_dic_converter::CharDefResolver;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let root = env::args().nth(1).map(PathBuf::from).unwrap_or_else(default_root);
+    let root = env::args()
+        .nth(1)
+        .map(PathBuf::from)
+        .unwrap_or_else(default_root);
 
     let resolver = CharDefResolver::open(&root)?;
     let stdout = io::stdout();

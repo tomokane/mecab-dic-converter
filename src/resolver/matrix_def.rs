@@ -92,7 +92,10 @@ impl MatrixDefResolver {
     }
 
     pub fn validate_against_dictionary(&self) -> Result<(), MatrixDefExportError> {
-        validate_matrix_against_dictionary(self.matrix_file.parse()?, self.system_dictionary_file.parse()?)
+        validate_matrix_against_dictionary(
+            self.matrix_file.parse()?,
+            self.system_dictionary_file.parse()?,
+        )
     }
 
     pub fn write_matrix_def<W: Write>(
@@ -111,7 +114,8 @@ pub fn validate_matrix_against_dictionary(
     matrix: MatrixView<'_>,
     dictionary: DictionaryView<'_>,
 ) -> Result<(), MatrixDefExportError> {
-    let (dictionary_left_context_size, dictionary_right_context_size) = dictionary_context_sizes(dictionary);
+    let (dictionary_left_context_size, dictionary_right_context_size) =
+        dictionary_context_sizes(dictionary);
     if matrix.right_context_size() != dictionary_right_context_size
         || matrix.left_context_size() != dictionary_left_context_size
     {
@@ -131,8 +135,13 @@ pub fn write_matrix_def_from_views<W: Write>(
     matrix: MatrixView<'_>,
     mode: MatrixDefOutputMode,
 ) -> Result<(), MatrixDefExportError> {
-    writeln!(writer, "{} {}", matrix.right_context_size(), matrix.left_context_size())
-        .map_err(|source| MatrixDefExportError::Io { source })?;
+    writeln!(
+        writer,
+        "{} {}",
+        matrix.right_context_size(),
+        matrix.left_context_size()
+    )
+    .map_err(|source| MatrixDefExportError::Io { source })?;
 
     for left_context_id in 0..matrix.left_context_size() {
         for right_context_id in 0..matrix.right_context_size() {
@@ -140,14 +149,8 @@ pub fn write_matrix_def_from_views<W: Write>(
             if !mode.includes(cost) {
                 continue;
             }
-            writeln!(
-                writer,
-                "{} {} {}",
-                right_context_id,
-                left_context_id,
-                cost,
-            )
-            .map_err(|source| MatrixDefExportError::Io { source })?;
+            writeln!(writer, "{} {} {}", right_context_id, left_context_id, cost,)
+                .map_err(|source| MatrixDefExportError::Io { source })?;
         }
     }
 
@@ -202,10 +205,8 @@ mod tests {
             token_bytes.extend_from_slice(&0u32.to_le_bytes());
         }
         let feature_bytes = [0u8; 4];
-        let file_size = DICTIONARY_HEADER_SIZE
-            + trie_bytes.len()
-            + token_bytes.len()
-            + feature_bytes.len();
+        let file_size =
+            DICTIONARY_HEADER_SIZE + trie_bytes.len() + token_bytes.len() + feature_bytes.len();
         let mut bytes = Vec::with_capacity(file_size);
         bytes.extend_from_slice(&((file_size as u32) ^ DICTIONARY_MAGIC_ID).to_le_bytes());
         bytes.extend_from_slice(&DIC_VERSION.to_le_bytes());
@@ -230,11 +231,7 @@ mod tests {
     fn writes_sparse_matrix_def_from_synthetic_views() {
         let matrix_bytes = build_matrix_bytes(3, 2, &[0, 2, 0, -1, 0, 4]);
         let matrix = MatrixView::parse(&matrix_bytes).expect("matrix should parse");
-        let dictionary_bytes = build_dictionary_bytes(
-            3,
-            2,
-            &[(0, 0), (1, 2)],
-        );
+        let dictionary_bytes = build_dictionary_bytes(3, 2, &[(0, 0), (1, 2)]);
         let dictionary = DictionaryView::parse(&dictionary_bytes).expect("dictionary should parse");
 
         validate_matrix_against_dictionary(matrix.clone(), dictionary)
@@ -258,7 +255,10 @@ mod tests {
         let error = validate_matrix_against_dictionary(matrix, dictionary)
             .expect_err("mismatched dimensions must fail");
 
-        assert!(matches!(error, MatrixDefExportError::ContextSizeMismatch { .. }));
+        assert!(matches!(
+            error,
+            MatrixDefExportError::ContextSizeMismatch { .. }
+        ));
     }
 
     #[test]
