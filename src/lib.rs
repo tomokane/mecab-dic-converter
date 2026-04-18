@@ -23,6 +23,7 @@ pub use decoder::unknown::{
     UnknownCategoryMapping, UnknownWordDecodeError, UnknownWordDecoder, UnknownWordLookup,
 };
 pub use resolver::{
-    DEFAULT_DEBUG_FEATURE_FIELD_NAMES, DebugCsvResolver, DebugCsvResolverError, DebugCsvRow,
-    TokenCandidateSource, render_debug_csv_rows,
+    DEFAULT_DEBUG_FEATURE_FIELD_NAMES, DebugCsvHeader, DebugCsvResolver, DebugCsvResolverError,
+    DebugCsvRow, DebugDictionaryCsvTarget, TokenCandidateSource, render_debug_csv_rows,
+    render_debug_csv_rows_with_header,
 };
