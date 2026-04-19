@@ -73,6 +73,7 @@ impl CompileInputResolver {
         self.write_unk_def_with_limit(writer, None)
     }
 
+    #[cfg(any(feature = "vibrato-export", feature = "lindera-export"))]
     pub(crate) fn write_lex_csv_with_progress<W>(
         &self,
         writer: &mut W,
@@ -84,6 +85,7 @@ impl CompileInputResolver {
         self.write_lex_csv_with_limit_and_progress(writer, None, progress)
     }
 
+    #[cfg(any(feature = "vibrato-export", feature = "lindera-export"))]
     pub(crate) fn write_unk_def_with_progress<W>(
         &self,
         writer: &mut W,
@@ -139,12 +141,7 @@ impl CompileInputResolver {
                     dictionary.feature_for_token(token)?,
                 )?;
                 completed_rows += 1;
-                report_progress_if_needed(
-                    progress,
-                    completed_rows,
-                    total_rows,
-                    report_interval,
-                );
+                report_progress_if_needed(progress, completed_rows, total_rows, report_interval);
 
                 if let Some(count) = remaining.as_mut() {
                     *count = count.saturating_sub(1);
@@ -198,12 +195,7 @@ impl CompileInputResolver {
                     dictionary.feature_for_token(token)?,
                 )?;
                 completed_rows += 1;
-                report_progress_if_needed(
-                    progress,
-                    completed_rows,
-                    total_rows,
-                    report_interval,
-                );
+                report_progress_if_needed(progress, completed_rows, total_rows, report_interval);
 
                 if let Some(count) = remaining.as_mut() {
                     *count = count.saturating_sub(1);
@@ -230,18 +222,17 @@ fn total_unknown_rows(
         }
     }
 
-    Ok(limit.map(|row_limit| total_rows.min(row_limit)).unwrap_or(total_rows))
+    Ok(limit
+        .map(|row_limit| total_rows.min(row_limit))
+        .unwrap_or(total_rows))
 }
 
 fn progress_report_interval(total_rows: usize) -> usize {
     (total_rows / 100).max(MIN_PROGRESS_UPDATE_ROWS)
 }
 
-fn report_progress<P>(
-    progress: &mut P,
-    completed_rows: usize,
-    total_rows: usize,
-) where
+fn report_progress<P>(progress: &mut P, completed_rows: usize, total_rows: usize)
+where
     P: FnMut(usize, usize),
 {
     progress(completed_rows, total_rows);

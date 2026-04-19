@@ -176,8 +176,9 @@ impl VibratoRkyvEncoder {
         progress: &mut impl FnMut(VibratoRkyvEncodeProgress),
     ) -> Result<DictionaryInner, VibratoRkyvEncodeError> {
         let mut lex_csv = Vec::new();
-        self.compile_inputs
-            .write_lex_csv_with_progress(&mut lex_csv, &mut |completed, total| {
+        self.compile_inputs.write_lex_csv_with_progress(
+            &mut lex_csv,
+            &mut |completed, total| {
                 emit_progress(
                     progress,
                     VibratoRkyvEncodeStage::ReconstructLexCsv,
@@ -185,7 +186,8 @@ impl VibratoRkyvEncoder {
                     completed as u64,
                     Some(total as u64),
                 );
-            })?;
+            },
+        )?;
 
         emit_progress(
             progress,
@@ -205,8 +207,9 @@ impl VibratoRkyvEncoder {
         );
 
         let mut unk_def = Vec::new();
-        self.compile_inputs
-            .write_unk_def_with_progress(&mut unk_def, &mut |completed, total| {
+        self.compile_inputs.write_unk_def_with_progress(
+            &mut unk_def,
+            &mut |completed, total| {
                 emit_progress(
                     progress,
                     VibratoRkyvEncodeStage::ReconstructUnkDef,
@@ -214,7 +217,8 @@ impl VibratoRkyvEncoder {
                     completed as u64,
                     Some(total as u64),
                 );
-            })?;
+            },
+        )?;
 
         let matrix = self.matrix_def.matrix()?;
         build_dictionary_inner_from_sources_with_progress(
@@ -401,7 +405,9 @@ fn emit_progress(
     completed: u64,
     total: Option<u64>,
 ) {
-    progress(VibratoRkyvEncodeProgress::new(stage, unit, completed, total));
+    progress(VibratoRkyvEncodeProgress::new(
+        stage, unit, completed, total,
+    ));
 }
 
 fn forward_progress_to_sender(
@@ -726,10 +732,9 @@ mod tests {
         let bytes = [3, 0, 2, 0, 0, 0, 2, 0, 0, 0, 255, 255, 0, 0, 4, 0];
         let matrix = MatrixView::parse(&bytes).expect("matrix should parse");
         let mut progress_events = Vec::new();
-        let copied = build_matrix_connector_costs_with_progress(
-            &matrix,
-            &mut |progress| progress_events.push(progress),
-        );
+        let copied = build_matrix_connector_costs_with_progress(&matrix, &mut |progress| {
+            progress_events.push(progress)
+        });
 
         assert_eq!(copied, vec![0, 2, 0, -1, 0, 4]);
         assert_eq!(
@@ -740,9 +745,11 @@ mod tests {
             progress_events.last().map(|progress| progress.completed()),
             Some(6)
         );
-        assert!(progress_events.iter().all(|progress| {
-            progress.stage() == VibratoRkyvEncodeStage::BuildMatrixConnector
-        }));
+        assert!(
+            progress_events.iter().all(|progress| {
+                progress.stage() == VibratoRkyvEncodeStage::BuildMatrixConnector
+            })
+        );
     }
 
     #[test]
@@ -818,9 +825,11 @@ mod tests {
         assert!(build_dictionary_events.iter().any(|progress| {
             progress.unit() == VibratoRkyvEncodeProgressUnit::Bytes && progress.completed() == 0
         }));
-        assert!(build_dictionary_events.iter().any(|progress| {
-            progress.completed() == progress.total().unwrap_or_default()
-        }));
+        assert!(
+            build_dictionary_events
+                .iter()
+                .any(|progress| { progress.completed() == progress.total().unwrap_or_default() })
+        );
 
         let dictionary =
             Dictionary::read(raw_dictionary.as_slice()).expect("dictionary should load");

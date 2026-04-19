@@ -1,8 +1,8 @@
 # mecab-dic-converter
 
-MeCab 用のコンパイル済み辞書を読み取り、解析・再構成し、最終的に Vibrato で使える辞書へ変換するための Rust crate です。
+MeCab 用のコンパイル済み辞書を読み取り、解析・再構成し、最終的に Vibrato や Lindera のような下流 tokenizer が使える辞書へ変換するための Rust crate です。
 
-現時点では、UTF-8 の compiled MeCab 0.996 系辞書を対象にしています。ワークスペースには検証用として `mecab-dicts/unidic-novel-v202512` が含まれており、この辞書を既定値として各 example を実行できます。
+現時点では、UTF-8 の compiled MeCab 0.996 系辞書を対象にしています。ワークスペースには検証用として `mecab-dicts/unidic-novel-v202512` が含まれており、多くの example ではこの辞書を既定値として実行できます。
 
 ## できること
 
@@ -109,6 +109,39 @@ cargo run --release --example build_system_dic_zst --features vibrato-export -- 
   mecab-dicts/unidic-novel-v202512 \
   target/system-full.dic.zst
 ```
+
+## Lindera 辞書ディレクトリを作る
+
+Lindera がそのまま読める compiled dictionary directory を生成します。内部では一時ディレクトリに
+`lex.csv` / `char.def` / `unk.def` / `matrix.def` を再構成し、`lindera-dictionary` の
+`DictionaryBuilder` で `metadata.json` と各 `.bin` / `.mtx` / `.da` を生成します。
+
+```bash
+cargo run --release --example build_lindera_system_dic --features lindera-export -- \
+  mecab-dicts/unidic-novel-v202512 \
+  target/lindera-system-dic
+```
+
+第 1 引数の辞書ルートは必須です。出力先を省略した場合は `target/lindera-system-dic` を使います。
+
+出力先には少なくとも次の Lindera runtime files が並びます。
+
+- `metadata.json`
+- `dict.da`
+- `dict.vals`
+- `dict.wordsidx`
+- `dict.words`
+- `matrix.mtx`
+- `char_def.bin`
+- `unk.bin`
+
+checked-in の compiled UniDic は Lindera 既定の UniDic schema より feature 列が多いため、
+この exporter は辞書内の実列数に合わせた custom `metadata.json` を自動生成します。
+
+ただし Lindera 3.0.5 の `matrix.mtx` format は context size を signed 16-bit で保持するため、
+`matrix.bin` の right/left context size が 32767 を超える辞書は compiled Lindera directory に
+変換できません。checked-in の `mecab-dicts/unidic-novel-v202512` は
+`right=39687`, `left=35597` なので、この辞書をそのまま Lindera 向けに export することはできません。
 
 ## MeCab と Vibrato を比較する
 

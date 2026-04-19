@@ -3,11 +3,7 @@ use std::io;
 
 #[cfg(feature = "vibrato-export")]
 fn main() -> Result<(), Box<dyn std::error::Error>> {
-    use std::{
-        env,
-        path::PathBuf,
-        time::Instant,
-    };
+    use std::{env, path::PathBuf, time::Instant};
 
     use mecab_dic_converter::{CharDefResolver, CompileInputResolver, MatrixDefResolver};
     use vibrato_rkyv::dictionary::SystemDictionaryBuilder;
@@ -80,8 +76,14 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     println!("lex_csv: {}", format_duration(lex_elapsed));
     println!("char_def: {}", format_duration(char_elapsed));
     println!("unk_def: {}", format_duration(unk_elapsed));
-    println!("matrix_connector_from_bin: {}", format_duration(matrix_elapsed));
-    println!("builder_from_matrix_costs: {}", format_duration(build_elapsed));
+    println!(
+        "matrix_connector_from_bin: {}",
+        format_duration(matrix_elapsed)
+    );
+    println!(
+        "builder_from_matrix_costs: {}",
+        format_duration(build_elapsed)
+    );
     println!("serialize_to_sink: {}", format_duration(serialize_elapsed));
     println!(
         "serialize_zstd_to_sink_workers_{}: {}",

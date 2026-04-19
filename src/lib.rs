@@ -2,6 +2,12 @@ pub mod decoder;
 pub mod encoder;
 pub mod resolver;
 
+#[cfg(feature = "lindera-export")]
+pub use encoder::{
+    LinderaEncodeError, LinderaEncodeProgress, LinderaEncodeProgressUnit, LinderaEncodeStage,
+    LinderaEncoder,
+};
+
 #[cfg(feature = "vibrato-export")]
 pub use encoder::{
     DEFAULT_ZSTD_COMPRESSION_LEVEL, VibratoRkyvEncodeError, VibratoRkyvEncodeProgress,
