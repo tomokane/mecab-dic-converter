@@ -41,6 +41,53 @@ cargo test
 cargo test --features vibrato-export
 ```
 
+## CLI と配布
+
+library に加えて、1 本の CLI バイナリとしても使えるようにしました。ローカル build は次です。
+
+```bash
+cargo build --release --features "vibrato-export lindera-export" --bin mecab-dic-converter
+```
+
+生成物は Linux なら `target/release/mecab-dic-converter`、Windows なら
+`target\release\mecab-dic-converter.exe` です。
+
+GitHub Actions には [release-cli.yml](.github/workflows/release-cli.yml) を追加してあり、
+`workflow_dispatch` か `v*` tag push で Linux / Windows の release artifact を生成します。
+
+CLI は compiled MeCab 辞書ルートを明示的に渡す前提です。help は次で確認できます。
+
+```bash
+cargo run --release --features "vibrato-export lindera-export" -- --help
+```
+
+例えば lookup は次です。
+
+```bash
+cargo run --release --features "vibrato-export lindera-export" -- \
+  lookup \
+  --dictionary-root mecab-dicts/unidic-novel-v202512 \
+  京都東京都
+```
+
+Vibrato 用辞書の生成は次です。
+
+```bash
+cargo run --release --features "vibrato-export lindera-export" -- \
+  build-vibrato \
+  --dictionary-root mecab-dicts/unidic-novel-v202512 \
+  --output target/system-full.dic.zst
+```
+
+Lindera 用 compiled directory の生成は次です。
+
+```bash
+cargo run --release --features "vibrato-export lindera-export" -- \
+  build-lindera \
+  --dictionary-root mecab-dicts/unidic-novel-v202512 \
+  --output target/lindera-system-dic
+```
+
 ## クイックスタート
 
 ### 1. lookup 結果を CSV で見る
