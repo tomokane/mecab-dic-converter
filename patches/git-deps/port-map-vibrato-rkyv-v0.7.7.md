@@ -1,5 +1,13 @@
 # Port Map: `vibrato-rkyv v0.7.7` / `crawdad-rkyv v0.4.0-rkyv.2`
 
+## Status
+
+This port has already been completed in this repository.
+
+- `mecab-dic-converter` now depends on git-pinned forks instead of `vendor/` or `[patch.crates-io]` overrides.
+- The local `vendor/` directory has been removed.
+- The `.patch` artifacts in this directory are kept as historical references, so their diff headers still mention the old `vendor/...` paths. That is intentional and does not reflect the current build configuration.
+
 ## Scope
 
 This map describes how to port the current local patch set from:
@@ -251,27 +259,21 @@ These are real upstream changes and should not be overwritten by an old patch ap
 - The upstream compiler package is now defined in `compiler/Cargo.toml`.
 - Loader APIs introduced in `0.7.x` such as `LoadMode` and `CacheStrategy` are already part of upstream and should remain untouched unless you deliberately want to patch loader behavior too.
 
-## Local Repository Follow-Up Needed After Fork Port
+## Current Repository State
 
-Once the forks are patched, this repository will also need a local dependency update.
+The migration described above has already been applied in this repository.
 
 ### `Cargo.toml`
 
 The current dependency line is:
 
-- `vibrato-rkyv = { version = "0.6.2", optional = true }`
+- `vibrato-rkyv = { git = "https://github.com/tomokane/vibrato-rkyv.git", rev = "f577aada96ec7f0f8f36f4c98c6e4bc680167e99", optional = true, default-features = false }`
 
-That version requirement does not accept `0.7.7`.
+`Cargo.lock` pins the same git revision, and this repository no longer uses `vendor/` or `[patch.crates-io]` overrides.
 
-Change it to a `0.7`-compatible requirement, for example:
+The `crawdad-rkyv` fork is consumed transitively from the patched `vibrato-rkyv` fork.
 
-- `vibrato-rkyv = { version = "0.7.7", optional = true }`
-
-or, if you want a looser requirement within the line:
-
-- `vibrato-rkyv = { version = "0.7", optional = true }`
-
-Then update `[patch.crates-io]` or git dependencies to point at your forks.
+This section remains here so the historical porting notes and the resulting final state are visible in one place.
 
 ## Suggested Port Order
 
