@@ -1,0 +1,912 @@
+diff --git a/home/tomokane/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/vibrato-rkyv-0.6.13/src/dictionary/builder.rs b/home/tomokane/mecab-dic-converter/vendor/vibrato-rkyv/src/dictionary/builder.rs
+index cab1d0c..55bd20d 100644
+--- a/home/tomokane/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/vibrato-rkyv-0.6.13/src/dictionary/builder.rs
++++ b/home/tomokane/mecab-dic-converter/vendor/vibrato-rkyv/src/dictionary/builder.rs
+@@ -9,6 +9,88 @@ use crate::errors::{Result, VibratoError};
+ 
+ use super::lexicon::RawWordEntry;
+ 
++/// High-level stage emitted while building a system dictionary from text sources.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub enum SystemDictionaryBuildStage {
++    /// Parse `lex.csv` rows.
++    ParseLexiconCsv,
++    /// Build the in-memory lexicon index from parsed rows.
++    BuildLexicon,
++    /// Parse `matrix.def` into a connector.
++    ParseConnector,
++    /// Parse `char.def`.
++    ParseCharProperty,
++    /// Parse `unk.def`.
++    ParseUnknownHandler,
++    /// Validate the finished dictionary.
++    ValidateDictionary,
++}
++
++/// Unit attached to a [`SystemDictionaryBuildProgress`] event.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub enum SystemDictionaryBuildProgressUnit {
++    /// Raw bytes consumed from an input reader.
++    Bytes,
++    /// Parsed or indexed rows.
++    Rows,
++    /// Fixed step counts for short phases.
++    Steps,
++}
++
++/// Progress emitted while building a system dictionary.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub struct SystemDictionaryBuildProgress {
++    stage: SystemDictionaryBuildStage,
++    unit: SystemDictionaryBuildProgressUnit,
++    completed: u64,
++    total: u64,
++}
++
++impl SystemDictionaryBuildProgress {
++    const fn new(
++        stage: SystemDictionaryBuildStage,
++        unit: SystemDictionaryBuildProgressUnit,
++        completed: u64,
++        total: u64,
++    ) -> Self {
++        Self {
++            stage,
++            unit,
++            completed,
++            total,
++        }
++    }
++
++    /// Returns the current build stage.
++    pub const fn stage(&self) -> SystemDictionaryBuildStage {
++        self.stage
++    }
++
++    /// Returns the unit used by this progress event.
++    pub const fn unit(&self) -> SystemDictionaryBuildProgressUnit {
++        self.unit
++    }
++
++    /// Returns the completed amount.
++    pub const fn completed(&self) -> u64 {
++        self.completed
++    }
++
++    /// Returns the total amount for the current stage.
++    pub const fn total(&self) -> u64 {
++        self.total
++    }
++
++    /// Returns the completed fraction in the range $[0, 1]$.
++    pub fn fraction(&self) -> f64 {
++        if self.total == 0 {
++            0.0
++        } else {
++            self.completed as f64 / self.total as f64
++        }
++    }
++}
++
+ /// Builder for [`DictionaryInner`] from system lexicon entries.
+ pub struct SystemDictionaryBuilder {}
+ 
+@@ -20,8 +102,54 @@ impl SystemDictionaryBuilder {
+         char_prop: CharProperty,
+         unk_handler: UnkHandler,
+     ) -> Result<DictionaryInner> {
+-        let system_lexicon = Lexicon::from_entries(system_word_entries, LexType::System)?;
++        Self::build_with_progress(
++            system_word_entries,
++            connector,
++            char_prop,
++            unk_handler,
++            &mut |_| {},
++        )
++    }
++
++    fn build_with_progress<F>(
++        system_word_entries: &[RawWordEntry],
++        connector: ConnectorWrapper,
++        char_prop: CharProperty,
++        unk_handler: UnkHandler,
++        progress: &mut F,
++    ) -> Result<DictionaryInner>
++    where
++        F: FnMut(SystemDictionaryBuildProgress),
++    {
++        let system_lexicon = Lexicon::from_entries_with_progress(
++            system_word_entries,
++            LexType::System,
++            &mut |lexicon_progress| {
++                let unit = match lexicon_progress.unit() {
++                    super::lexicon::LexiconBuildProgressUnit::Rows => {
++                        SystemDictionaryBuildProgressUnit::Rows
++                    }
++                    super::lexicon::LexiconBuildProgressUnit::Steps => {
++                        SystemDictionaryBuildProgressUnit::Steps
++                    }
++                };
++                emit_build_progress(
++                    progress,
++                    SystemDictionaryBuildStage::BuildLexicon,
++                    unit,
++                    lexicon_progress.completed(),
++                    lexicon_progress.total().unwrap_or_default(),
++                );
++            },
++        )?;
+ 
++        emit_build_progress(
++            progress,
++            SystemDictionaryBuildStage::ValidateDictionary,
++            SystemDictionaryBuildProgressUnit::Steps,
++            0,
++            1,
++        );
+         if !system_lexicon.verify(&connector) {
+             return Err(VibratoError::invalid_argument(
+                 "system_lexicon_rdr",
+@@ -35,6 +163,14 @@ impl SystemDictionaryBuilder {
+             ));
+         }
+ 
++        emit_build_progress(
++            progress,
++            SystemDictionaryBuildStage::ValidateDictionary,
++            SystemDictionaryBuildProgressUnit::Steps,
++            1,
++            1,
++        );
++
+         Ok(DictionaryInner {
+             system_lexicon,
+             user_lexicon: None,
+@@ -61,29 +197,233 @@ impl SystemDictionaryBuilder {
+     ///
+     /// [`VibratoError`] is returned when an input format is invalid.
+     pub fn from_readers<S, C, P, U>(
++        system_lexicon_rdr: S,
++        connector_rdr: C,
++        char_prop_rdr: P,
++        unk_handler_rdr: U,
++    ) -> Result<DictionaryInner>
++    where
++        S: Read,
++        C: Read,
++        P: Read,
++        U: Read,
++    {
++        Self::from_readers_with_progress(
++            system_lexicon_rdr,
++            connector_rdr,
++            char_prop_rdr,
++            unk_handler_rdr,
++            |_| {},
++        )
++    }
++
++    /// Creates a new [`DictionaryInner`] from readers and emits stage progress.
++    pub fn from_readers_with_progress<S, C, P, U, F>(
+         mut system_lexicon_rdr: S,
+         connector_rdr: C,
+         char_prop_rdr: P,
+         unk_handler_rdr: U,
++        mut progress: F,
+     ) -> Result<DictionaryInner>
+     where
+         S: Read,
+         C: Read,
+         P: Read,
+         U: Read,
++        F: FnMut(SystemDictionaryBuildProgress),
+     {
+         let mut system_lexicon_buf = vec![];
+         system_lexicon_rdr.read_to_end(&mut system_lexicon_buf)?;
+-        let system_word_entries = Lexicon::parse_csv(&system_lexicon_buf, "lex.csv")?;
++
++        let system_word_entries = Lexicon::parse_csv_with_progress(
++            &system_lexicon_buf,
++            "lex.csv",
++            &mut |completed, total| {
++                emit_build_progress(
++                    &mut progress,
++                    SystemDictionaryBuildStage::ParseLexiconCsv,
++                    SystemDictionaryBuildProgressUnit::Bytes,
++                    completed,
++                    total,
++                );
++            },
++        )?;
++
++        emit_build_progress(
++            &mut progress,
++            SystemDictionaryBuildStage::ParseConnector,
++            SystemDictionaryBuildProgressUnit::Steps,
++            0,
++            1,
++        );
+         let connector = MatrixConnector::from_reader(connector_rdr)?;
++
++        emit_build_progress(
++            &mut progress,
++            SystemDictionaryBuildStage::ParseConnector,
++            SystemDictionaryBuildProgressUnit::Steps,
++            1,
++            1,
++        );
++
++        emit_build_progress(
++            &mut progress,
++            SystemDictionaryBuildStage::ParseCharProperty,
++            SystemDictionaryBuildProgressUnit::Steps,
++            0,
++            1,
++        );
++        let char_prop = CharProperty::from_reader(char_prop_rdr)?;
++
++        emit_build_progress(
++            &mut progress,
++            SystemDictionaryBuildStage::ParseCharProperty,
++            SystemDictionaryBuildProgressUnit::Steps,
++            1,
++            1,
++        );
++
++        emit_build_progress(
++            &mut progress,
++            SystemDictionaryBuildStage::ParseUnknownHandler,
++            SystemDictionaryBuildProgressUnit::Steps,
++            0,
++            1,
++        );
++        let unk_handler = UnkHandler::from_reader(unk_handler_rdr, &char_prop)?;
++
++        emit_build_progress(
++            &mut progress,
++            SystemDictionaryBuildStage::ParseUnknownHandler,
++            SystemDictionaryBuildProgressUnit::Steps,
++            1,
++            1,
++        );
++
++        Self::build_with_progress(
++            &system_word_entries,
++            ConnectorWrapper::Matrix(connector),
++            char_prop,
++            unk_handler,
++            &mut progress,
++        )
++    }
++
++    /// Creates a new [`DictionaryInner`] from readers plus a pre-decoded dense matrix.
++    ///
++    /// This variant skips reparsing `matrix.def` text and instead accepts raw
++    /// connection costs in row-major order: `left_id * num_right + right_id`.
++    pub fn from_readers_with_matrix_costs<S, P, U>(
++        system_lexicon_rdr: S,
++        matrix_costs: Vec<i16>,
++        num_right: usize,
++        num_left: usize,
++        char_prop_rdr: P,
++        unk_handler_rdr: U,
++    ) -> Result<DictionaryInner>
++    where
++        S: Read,
++        P: Read,
++        U: Read,
++    {
++        Self::from_readers_with_matrix_costs_and_progress(
++            system_lexicon_rdr,
++            matrix_costs,
++            num_right,
++            num_left,
++            char_prop_rdr,
++            unk_handler_rdr,
++            |_| {},
++        )
++    }
++
++    /// Creates a new [`DictionaryInner`] from readers plus a pre-decoded dense matrix and emits stage progress.
++    pub fn from_readers_with_matrix_costs_and_progress<S, P, U, F>(
++        mut system_lexicon_rdr: S,
++        matrix_costs: Vec<i16>,
++        num_right: usize,
++        num_left: usize,
++        char_prop_rdr: P,
++        unk_handler_rdr: U,
++        mut progress: F,
++    ) -> Result<DictionaryInner>
++    where
++        S: Read,
++        P: Read,
++        U: Read,
++        F: FnMut(SystemDictionaryBuildProgress),
++    {
++        let mut system_lexicon_buf = vec![];
++        system_lexicon_rdr.read_to_end(&mut system_lexicon_buf)?;
++
++        let system_word_entries = Lexicon::parse_csv_with_progress(
++            &system_lexicon_buf,
++            "lex.csv",
++            &mut |completed, total| {
++                emit_build_progress(
++                    &mut progress,
++                    SystemDictionaryBuildStage::ParseLexiconCsv,
++                    SystemDictionaryBuildProgressUnit::Bytes,
++                    completed,
++                    total,
++                );
++            },
++        )?;
++
++        emit_build_progress(
++            &mut progress,
++            SystemDictionaryBuildStage::ParseConnector,
++            SystemDictionaryBuildProgressUnit::Steps,
++            0,
++            1,
++        );
++        let connector = matrix_connector_from_costs(matrix_costs, num_right, num_left)?;
++        emit_build_progress(
++            &mut progress,
++            SystemDictionaryBuildStage::ParseConnector,
++            SystemDictionaryBuildProgressUnit::Steps,
++            1,
++            1,
++        );
++
++        emit_build_progress(
++            &mut progress,
++            SystemDictionaryBuildStage::ParseCharProperty,
++            SystemDictionaryBuildProgressUnit::Steps,
++            0,
++            1,
++        );
+         let char_prop = CharProperty::from_reader(char_prop_rdr)?;
++        emit_build_progress(
++            &mut progress,
++            SystemDictionaryBuildStage::ParseCharProperty,
++            SystemDictionaryBuildProgressUnit::Steps,
++            1,
++            1,
++        );
++
++        emit_build_progress(
++            &mut progress,
++            SystemDictionaryBuildStage::ParseUnknownHandler,
++            SystemDictionaryBuildProgressUnit::Steps,
++            0,
++            1,
++        );
+         let unk_handler = UnkHandler::from_reader(unk_handler_rdr, &char_prop)?;
++        emit_build_progress(
++            &mut progress,
++            SystemDictionaryBuildStage::ParseUnknownHandler,
++            SystemDictionaryBuildProgressUnit::Steps,
++            1,
++            1,
++        );
+ 
+-        Self::build(
++        Self::build_with_progress(
+             &system_word_entries,
+             ConnectorWrapper::Matrix(connector),
+             char_prop,
+             unk_handler,
++            &mut progress,
+         )
+     }
+ 
+@@ -147,6 +487,47 @@ impl SystemDictionaryBuilder {
+     }
+ }
+ 
++fn emit_build_progress(
++    progress: &mut impl FnMut(SystemDictionaryBuildProgress),
++    stage: SystemDictionaryBuildStage,
++    unit: SystemDictionaryBuildProgressUnit,
++    completed: u64,
++    total: u64,
++) {
++    progress(SystemDictionaryBuildProgress::new(
++        stage,
++        unit,
++        completed,
++        total,
++    ));
++}
++
++fn matrix_connector_from_costs(
++    matrix_costs: Vec<i16>,
++    num_right: usize,
++    num_left: usize,
++) -> Result<MatrixConnector> {
++    let expected_len = num_right.checked_mul(num_left).ok_or_else(|| {
++        VibratoError::invalid_argument(
++            "matrix_costs",
++            "num_right * num_left overflowed usize while validating matrix cost length.",
++        )
++    })?;
++
++    if matrix_costs.len() != expected_len {
++        return Err(VibratoError::invalid_argument(
++            "matrix_costs",
++            format!(
++                "matrix_costs length {} does not match num_right * num_left {}.",
++                matrix_costs.len(),
++                expected_len,
++            ),
++        ));
++    }
++
++    Ok(MatrixConnector::new(matrix_costs, num_right, num_left))
++}
++
+ #[cfg(test)]
+ mod tests {
+     use super::*;
+@@ -184,4 +565,22 @@ mod tests {
+ 
+         assert!(result.is_err());
+     }
++
++    #[test]
++    fn test_matrix_costs_length_mismatch() {
++        let lexicon_csv = "自然,0,0,0,自然,名詞";
++        let char_def = "DEFAULT 0 1 0";
++        let unk_def = "DEFAULT,0,0,100,*";
++
++        let result = SystemDictionaryBuilder::from_readers_with_matrix_costs(
++            lexicon_csv.as_bytes(),
++            vec![0],
++            2,
++            1,
++            char_def.as_bytes(),
++            unk_def.as_bytes(),
++        );
++
++        assert!(result.is_err());
++    }
+ }
+\ No newline at end of file
+diff --git a/home/tomokane/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/vibrato-rkyv-0.6.13/src/dictionary/lexicon.rs b/home/tomokane/mecab-dic-converter/vendor/vibrato-rkyv/src/dictionary/lexicon.rs
+index 8252471..a5fec93 100644
+--- a/home/tomokane/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/vibrato-rkyv-0.6.13/src/dictionary/lexicon.rs
++++ b/home/tomokane/mecab-dic-converter/vendor/vibrato-rkyv/src/dictionary/lexicon.rs
+@@ -19,6 +19,57 @@ use crate::utils::FromU32;
+ 
+ pub use crate::dictionary::lexicon::param::WordParam;
+ 
++const MIN_PROGRESS_UPDATE_STEP: u64 = 1;
++
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub(crate) enum LexiconBuildPhase {
++    BuildWordMap,
++    BuildParams,
++    BuildFeatures,
++}
++
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub(crate) enum LexiconBuildProgressUnit {
++    Rows,
++    Steps,
++}
++
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub(crate) struct LexiconBuildProgress {
++    phase: LexiconBuildPhase,
++    unit: LexiconBuildProgressUnit,
++    completed: u64,
++    total: Option<u64>,
++}
++
++impl LexiconBuildProgress {
++    pub(crate) const fn new(
++        phase: LexiconBuildPhase,
++        unit: LexiconBuildProgressUnit,
++        completed: u64,
++        total: Option<u64>,
++    ) -> Self {
++        Self {
++            phase,
++            unit,
++            completed,
++            total,
++        }
++    }
++
++    pub(crate) const fn unit(&self) -> LexiconBuildProgressUnit {
++        self.unit
++    }
++
++    pub(crate) const fn completed(&self) -> u64 {
++        self.completed
++    }
++
++    pub(crate) const fn total(&self) -> Option<u64> {
++        self.total
++    }
++}
++
+ /// Lexicon of words.
+ #[derive(Archive, Serialize, Deserialize)]
+ pub struct Lexicon {
+@@ -83,9 +134,57 @@ impl Lexicon {
+ 
+     /// Builds a new instance from a list of entries.
+     pub fn from_entries(entries: &[RawWordEntry], lex_type: LexType) -> Result<Self> {
+-        let map = WordMap::new(entries.iter().map(|e| &e.surface))?;
++        Self::from_entries_with_progress(entries, lex_type, &mut |_| {})
++    }
++
++    pub(crate) fn from_entries_with_progress<F>(
++        entries: &[RawWordEntry],
++        lex_type: LexType,
++        progress: &mut F,
++    ) -> Result<Self>
++    where
++        F: FnMut(LexiconBuildProgress),
++    {
++        let map = WordMap::new_with_progress(entries.iter().map(|e| &e.surface), &mut |progress_event| {
++            progress(LexiconBuildProgress::new(
++                LexiconBuildPhase::BuildWordMap,
++                LexiconBuildProgressUnit::Rows,
++                progress_event.completed(),
++                Some(progress_event.total()),
++            ));
++        })?;
++
++        emit_lexicon_progress(
++            progress,
++            LexiconBuildPhase::BuildParams,
++            LexiconBuildProgressUnit::Steps,
++            0,
++            Some(1),
++        );
+         let params = WordParams::new(entries.iter().map(|e| e.param));
++        emit_lexicon_progress(
++            progress,
++            LexiconBuildPhase::BuildParams,
++            LexiconBuildProgressUnit::Steps,
++            1,
++            Some(1),
++        );
++
++        emit_lexicon_progress(
++            progress,
++            LexiconBuildPhase::BuildFeatures,
++            LexiconBuildProgressUnit::Steps,
++            0,
++            Some(1),
++        );
+         let features = WordFeatures::new(entries.iter().map(|e| &e.feature));
++        emit_lexicon_progress(
++            progress,
++            LexiconBuildPhase::BuildFeatures,
++            LexiconBuildProgressUnit::Steps,
++            1,
++            Some(1),
++        );
+ 
+         Ok(Self {
+             map,
+@@ -109,10 +208,29 @@ impl Lexicon {
+     }
+ 
+     pub(crate) fn parse_csv<'a>(
+-        mut bytes: &'a [u8],
++        bytes: &'a [u8],
+         name: &'static str,
+     ) -> Result<Vec<RawWordEntry<'a>>> {
++        Self::parse_csv_with_progress(bytes, name, &mut |_, _| {})
++    }
++
++    pub(crate) fn parse_csv_with_progress<'a, F>(
++        mut bytes: &'a [u8],
++        name: &'static str,
++        progress: &mut F,
++    ) -> Result<Vec<RawWordEntry<'a>>>
++    where
++        F: FnMut(u64, u64),
++    {
+         let mut entries = vec![];
++        let total_bytes = u64::try_from(bytes.len()).unwrap();
++        let report_interval = progress_report_interval(total_bytes);
++        let mut consumed_bytes = 0u64;
++        let mut last_reported = 0u64;
++
++        if total_bytes > 0 {
++            progress(0, total_bytes);
++        }
+ 
+         let mut rdr = csv_core::Reader::new();
+         let mut features_bytes = bytes;
+@@ -164,6 +282,16 @@ impl Lexicon {
+                 }
+                 ReadFieldResult::End => break,
+             };
++
++            consumed_bytes += u64::try_from(nin).unwrap();
++            if total_bytes > 0
++                && (consumed_bytes == total_bytes
++                    || consumed_bytes >= last_reported + report_interval)
++            {
++                last_reported = consumed_bytes;
++                progress(consumed_bytes, total_bytes);
++            }
++
+             if record_end {
+                 if field_cnt == 0 && nin == 0 {
+                     continue;
+@@ -196,6 +324,11 @@ impl Lexicon {
+             }
+             bytes = &bytes[nin..];
+         }
++
++        if total_bytes > 0 && last_reported != total_bytes {
++            progress(total_bytes, total_bytes);
++        }
++
+         Ok(entries)
+     }
+ }
+@@ -255,6 +388,20 @@ impl ArchivedLexicon {
+     }
+ }
+ 
++fn emit_lexicon_progress(
++    progress: &mut impl FnMut(LexiconBuildProgress),
++    phase: LexiconBuildPhase,
++    unit: LexiconBuildProgressUnit,
++    completed: u64,
++    total: Option<u64>,
++) {
++    progress(LexiconBuildProgress::new(phase, unit, completed, total));
++}
++
++fn progress_report_interval(total: u64) -> u64 {
++    (total / 100).max(MIN_PROGRESS_UPDATE_STEP)
++}
++
+ 
+ #[cfg(test)]
+ mod tests {
+diff --git a/home/tomokane/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/vibrato-rkyv-0.6.13/src/dictionary/lexicon/map.rs b/home/tomokane/mecab-dic-converter/vendor/vibrato-rkyv/src/dictionary/lexicon/map.rs
+index f9966f3..41cc42e 100644
+--- a/home/tomokane/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/vibrato-rkyv-0.6.13/src/dictionary/lexicon/map.rs
++++ b/home/tomokane/mecab-dic-converter/vendor/vibrato-rkyv/src/dictionary/lexicon/map.rs
+@@ -9,23 +9,91 @@ use crate::dictionary::lexicon::map::trie::Trie;
+ use crate::errors::Result;
+ use crate::utils::FromU32;
+ 
++const MIN_PROGRESS_UPDATE_STEP: u64 = 1;
++
+ #[derive(Archive, Serialize, Deserialize)]
+ pub struct WordMap {
+     trie: Trie,
+     postings: Postings,
+ }
+ 
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub(crate) enum WordMapBuildPhase {
++    CollectWords,
++    BuildPostings,
++    BuildTrie,
++}
++
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub(crate) struct WordMapBuildProgress {
++    phase: WordMapBuildPhase,
++    completed: u64,
++    total: u64,
++}
++
++impl WordMapBuildProgress {
++    pub(crate) const fn new(phase: WordMapBuildPhase, completed: u64, total: u64) -> Self {
++        Self {
++            phase,
++            completed,
++            total,
++        }
++    }
++
++    pub(crate) const fn completed(&self) -> u64 {
++        self.completed
++    }
++
++    pub(crate) const fn total(&self) -> u64 {
++        self.total
++    }
++}
++
+ impl WordMap {
+     pub fn new<I, W>(words: I) -> Result<Self>
+     where
+         I: IntoIterator<Item = W>,
+         W: AsRef<str>,
++    {
++        self::WordMap::new_with_progress(words, &mut |_| {})
++    }
++
++    pub(crate) fn new_with_progress<I, W, F>(words: I, progress: &mut F) -> Result<Self>
++    where
++        I: IntoIterator<Item = W>,
++        W: AsRef<str>,
++        F: FnMut(WordMapBuildProgress),
+     {
+         let mut b = WordMapBuilder::new();
+-        for (i, w) in words.into_iter().enumerate() {
++        let words = words.into_iter();
++        let total_words = exact_progress_total(words.size_hint());
++        let report_interval = progress_report_interval(total_words);
++        let mut last_reported = 0;
++
++        if total_words > 0 {
++            progress(WordMapBuildProgress::new(
++                WordMapBuildPhase::CollectWords,
++                0,
++                total_words,
++            ));
++        }
++
++        for (i, w) in words.enumerate() {
+             b.add_record(w.as_ref().to_string(), u32::try_from(i)?);
++
++            let completed = u64::try_from(i + 1).unwrap();
++            if total_words > 0
++                && (completed == total_words || completed >= last_reported + report_interval)
++            {
++                last_reported = completed;
++                progress(WordMapBuildProgress::new(
++                    WordMapBuildPhase::CollectWords,
++                    completed,
++                    total_words,
++                ));
++            }
+         }
+-        b.build()
++        b.build_with_progress(progress)
+     }
+ 
+     #[inline(always)]
+@@ -57,15 +125,48 @@ impl WordMapBuilder {
+         self.map.entry(word).or_default().push(id);
+     }
+ 
+-    pub fn build(self) -> Result<WordMap> {
++    pub(crate) fn build_with_progress<F>(self, progress: &mut F) -> Result<WordMap>
++    where
++        F: FnMut(WordMapBuildProgress),
++    {
+         let mut entries = vec![];
+         let mut builder = PostingsBuilder::new();
+-        for (word, ids) in self.map {
++        let total_entries = u64::try_from(self.map.len()).unwrap();
++        let report_interval = progress_report_interval(total_entries);
++        let mut last_reported = 0;
++
++        if total_entries > 0 {
++            progress(WordMapBuildProgress::new(
++                WordMapBuildPhase::BuildPostings,
++                0,
++                total_entries,
++            ));
++        }
++
++        for (index, (word, ids)) in self.map.into_iter().enumerate() {
+             let offset = builder.push(&ids)?;
+             entries.push((word, u32::try_from(offset)?));
++
++            let completed = u64::try_from(index + 1).unwrap();
++            if total_entries > 0
++                && (completed == total_entries || completed >= last_reported + report_interval)
++            {
++                last_reported = completed;
++                progress(WordMapBuildProgress::new(
++                    WordMapBuildPhase::BuildPostings,
++                    completed,
++                    total_entries,
++                ));
++            }
+         }
+         Ok(WordMap {
+-            trie: Trie::from_records(&entries)?,
++            trie: Trie::from_records_with_progress(&entries, &mut |trie_progress| {
++                progress(WordMapBuildProgress::new(
++                    WordMapBuildPhase::BuildTrie,
++                    trie_progress.completed(),
++                    trie_progress.total(),
++                ));
++            })?,
+             postings: builder.build(),
+         })
+     }
+@@ -84,3 +185,12 @@ impl ArchivedWordMap {
+         })
+     }
+ }
++
++fn exact_progress_total(size_hint: (usize, Option<usize>)) -> u64 {
++    let (lower, upper) = size_hint;
++    u64::try_from(upper.filter(|upper| *upper == lower).unwrap_or(lower)).unwrap()
++}
++
++fn progress_report_interval(total: u64) -> u64 {
++    (total / 100).max(MIN_PROGRESS_UPDATE_STEP)
++}
+diff --git a/home/tomokane/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/vibrato-rkyv-0.6.13/src/dictionary/lexicon/map/trie.rs b/home/tomokane/mecab-dic-converter/vendor/vibrato-rkyv/src/dictionary/lexicon/map/trie.rs
+index 0f3b1fc..ef2e49a 100644
+--- a/home/tomokane/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/vibrato-rkyv-0.6.13/src/dictionary/lexicon/map/trie.rs
++++ b/home/tomokane/mecab-dic-converter/vendor/vibrato-rkyv/src/dictionary/lexicon/map/trie.rs
+@@ -1,5 +1,7 @@
+ use rkyv::{Archive, Deserialize, Serialize};
+ 
++use crawdad_rkyv::TrieBuildProgress;
++
+ use crate::errors::{Result, VibratoError};
+ 
+ #[derive(Archive, Serialize, Deserialize)]
+@@ -18,6 +20,20 @@ impl Trie {
+         })
+     }
+ 
++    pub fn from_records_with_progress<K, F>(records: &[(K, u32)], progress: &mut F) -> Result<Self>
++    where
++        K: AsRef<str>,
++        F: FnMut(TrieBuildProgress),
++    {
++        Ok(Self {
++            da: crawdad_rkyv::Trie::from_records_with_progress(
++                records.iter().map(|(k, v)| (k, *v)),
++                progress,
++            )
++            .map_err(|e| VibratoError::invalid_argument("records", e.to_string()))?,
++        })
++    }
++
+     #[inline(always)]
+     pub fn common_prefix_iterator<'a>(
+         &'a self,
+diff --git a/home/tomokane/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/vibrato-rkyv-0.6.13/src/dictionary.rs b/home/tomokane/mecab-dic-converter/vendor/vibrato-rkyv/src/dictionary.rs
+index cb98023..e206b28 100644
+--- a/home/tomokane/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/vibrato-rkyv-0.6.13/src/dictionary.rs
++++ b/home/tomokane/mecab-dic-converter/vendor/vibrato-rkyv/src/dictionary.rs
+@@ -35,7 +35,10 @@ use crate::dictionary::mapper::ConnIdMapper;
+ use crate::dictionary::unknown::{ArchivedUnkHandler, UnkHandler};
+ use crate::errors::{Result, VibratoError};
+ 
+-pub use crate::dictionary::builder::SystemDictionaryBuilder;
++pub use crate::dictionary::builder::{
++    SystemDictionaryBuildProgress, SystemDictionaryBuildProgressUnit,
++    SystemDictionaryBuildStage, SystemDictionaryBuilder,
++};
+ pub use crate::dictionary::word_idx::WordIdx;
+ 
+ pub(crate) use crate::dictionary::lexicon::WordParam;
+@@ -802,7 +805,7 @@ impl Dictionary {
+ 
+         let _ = fs::remove_file(&decompressed_path);
+ 
+-        let mut dict_file = temp_file.persist(&decompressed_path)?;
++        let dict_file = temp_file.persist(&decompressed_path)?;
+ 
+         #[cfg(feature = "legacy")]
+         'l: {
+diff --git a/home/tomokane/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/vibrato-rkyv-0.6.13/src/lib.rs b/home/tomokane/mecab-dic-converter/vendor/vibrato-rkyv/src/lib.rs
+index 1d379bd..4444b9d 100644
+--- a/home/tomokane/.cargo/registry/src/index.crates.io-1949cf8c6b5b557f/vibrato-rkyv-0.6.13/src/lib.rs
++++ b/home/tomokane/mecab-dic-converter/vendor/vibrato-rkyv/src/lib.rs
+@@ -74,7 +74,11 @@ mod test_utils;
+ #[cfg(test)]
+ mod tests;
+ 
+-pub use dictionary::{Dictionary, SystemDictionaryBuilder, LoadMode};
++pub use dictionary::{
++	Dictionary, LoadMode, SystemDictionaryBuildProgress,
++	SystemDictionaryBuildProgressUnit, SystemDictionaryBuildStage,
++	SystemDictionaryBuilder,
++};
+ pub use tokenizer::Tokenizer;
+ 
+ /// Version number of this library.

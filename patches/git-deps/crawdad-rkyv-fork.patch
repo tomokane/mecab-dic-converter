@@ -1,0 +1,260 @@
+diff --git a/src/builder.rs b/src/builder.rs
+index a47b7b2..05459f9 100644
+--- a/src/builder.rs
++++ b/src/builder.rs
+@@ -1,5 +1,6 @@
+ use crate::errors::{CrawdadError, Result};
+ use crate::mapper::CodeMapper;
++use crate::trie::TrieBuildProgress;
+ use crate::{utils, MpTrie, Node, Trie};
+ use crate::{END_CODE, END_MARKER, INVALID_IDX, MAX_VALUE, OFFSET_MASK};
+ 
+@@ -10,6 +11,7 @@ use rkyv::{Archive, Deserialize, Serialize};
+ 
+ // The default parameter for free blocks to be searched in `find_base`.
+ const DEFAULT_NUM_FREE_BLOCKS: u32 = 16;
++const MIN_PROGRESS_UPDATE_STEP: u64 = 1;
+ 
+ #[derive(Default, Archive, Serialize, Deserialize)]
+ struct Record {
+@@ -35,6 +37,58 @@ pub struct Builder {
+     num_free_blocks: u32,
+ }
+ 
++struct TrieProgressReporter<'a, F> {
++    callback: &'a mut F,
++    total: u64,
++    report_interval: u64,
++    last_reported: u64,
++    completed: u64,
++}
++
++impl<'a, F> TrieProgressReporter<'a, F>
++where
++    F: FnMut(TrieBuildProgress),
++{
++    fn new(callback: &'a mut F, total: u64) -> Self {
++        Self {
++            callback,
++            total,
++            report_interval: progress_report_interval(total),
++            last_reported: 0,
++            completed: 0,
++        }
++    }
++
++    fn report_initial(&mut self) {
++        if self.total == 0 {
++            return;
++        }
++        (self.callback)(TrieBuildProgress::new(0, self.total));
++    }
++
++    fn observe_leaf(&mut self) {
++        if self.total == 0 {
++            return;
++        }
++
++        self.completed += 1;
++        if self.completed == self.total
++            || self.completed >= self.last_reported + self.report_interval
++        {
++            self.last_reported = self.completed;
++            (self.callback)(TrieBuildProgress::new(self.completed, self.total));
++        }
++    }
++
++    fn finish(&mut self) {
++        if self.total == 0 || self.last_reported == self.total {
++            return;
++        }
++        self.last_reported = self.total;
++        (self.callback)(TrieBuildProgress::new(self.total, self.total));
++    }
++}
++
+ impl Default for Builder {
+     fn default() -> Self {
+         Self {
+@@ -73,10 +127,19 @@ impl Builder {
+         )
+     }
+ 
+-    pub fn build_from_records<I, K>(mut self, records: I) -> Result<Self>
++    pub fn build_from_records<I, K>(self, records: I) -> Result<Self>
++    where
++        I: IntoIterator<Item = (K, u32)>,
++        K: AsRef<str>,
++    {
++        self.build_from_records_with_progress(records, |_| {})
++    }
++
++    pub fn build_from_records_with_progress<I, K, F>(mut self, records: I, mut progress: F) -> Result<Self>
+     where
+         I: IntoIterator<Item = (K, u32)>,
+         K: AsRef<str>,
++        F: FnMut(TrieBuildProgress),
+     {
+         self.records = records
+             .into_iter()
+@@ -101,8 +164,14 @@ impl Builder {
+ 
+         self.block_len = self.mapper.alphabet_size().next_power_of_two().max(2);
+         self.init_array();
+-        self.arrange_nodes(0, self.records.len(), 0, 0)?;
++        let mut progress_reporter = TrieProgressReporter::new(
++            &mut progress,
++            u64::try_from(self.records.len()).unwrap(),
++        );
++        progress_reporter.report_initial();
++        self.arrange_nodes_with_progress(0, self.records.len(), 0, 0, &mut progress_reporter)?;
+         self.finish();
++        progress_reporter.finish();
+ 
+         Ok(self)
+     }
+@@ -215,13 +284,17 @@ impl Builder {
+         self.fix_node(0);
+     }
+ 
+-    fn arrange_nodes(
++    fn arrange_nodes_with_progress<F>(
+         &mut self,
+         spos: usize,
+         epos: usize,
+         depth: usize,
+         node_idx: u32,
+-    ) -> Result<()> {
++        progress_reporter: &mut TrieProgressReporter<'_, F>,
++    ) -> Result<()>
++    where
++        F: FnMut(TrieBuildProgress),
++    {
+         debug_assert!(self.is_fixed(node_idx));
+ 
+         if let Some(suffixes) = self.suffixes.as_mut() {
+@@ -239,6 +312,7 @@ impl Builder {
+                     key: pop_end_marker(&self.records[spos].key[depth..]),
+                     value: self.records[spos].value,
+                 });
++                progress_reporter.observe_leaf();
+                 return Ok(());
+             }
+         } else if self.records[spos].key.len() == depth {
+@@ -249,6 +323,7 @@ impl Builder {
+             self.node_mut(node_idx).base = self.records[spos].value | !OFFSET_MASK;
+             // Note: HasLeaf must not be set here and should be set in finish()
+             // because MSB of check is used to indicate vacant element.
++            progress_reporter.observe_leaf();
+             return Ok(());
+         }
+ 
+@@ -261,13 +336,19 @@ impl Builder {
+             let c2 = self.records[i2].key[depth];
+             if c1 != c2 {
+                 let child_idx = base ^ self.mapper.get(c1).unwrap();
+-                self.arrange_nodes(i1, i2, depth + 1, child_idx)?;
++                self.arrange_nodes_with_progress(
++                    i1,
++                    i2,
++                    depth + 1,
++                    child_idx,
++                    progress_reporter,
++                )?;
+                 i1 = i2;
+                 c1 = c2;
+             }
+         }
+         let child_idx = base ^ self.mapper.get(c1).unwrap();
+-        self.arrange_nodes(i1, epos, depth + 1, child_idx)
++        self.arrange_nodes_with_progress(i1, epos, depth + 1, child_idx, progress_reporter)
+     }
+ 
+     fn finish(&mut self) {
+@@ -499,6 +580,10 @@ fn make_freqs(records: &[Record]) -> Result<Vec<u32>> {
+     Ok(freqs)
+ }
+ 
++fn progress_report_interval(total: u64) -> u64 {
++    (total / 100).max(MIN_PROGRESS_UPDATE_STEP)
++}
++
+ fn make_prefix_free(records: &mut [Record]) -> Result<()> {
+     if records.is_empty() {
+         return Err(CrawdadError::input("records must not be empty."));
+diff --git a/src/lib.rs b/src/lib.rs
+index 8716c56..ed52aa9 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -98,7 +98,7 @@ pub const END_MARKER: char = '\u{ffff}';
+ 
+ pub use mptrie::MpTrie;
+ use rkyv::{Archive, Deserialize, Serialize};
+-pub use trie::Trie;
++pub use trie::{Trie, TrieBuildProgress};
+ 
+ #[derive(Default, Clone, Copy, Debug, PartialEq, Eq, Archive, Serialize, Deserialize)]
+ struct Node {
+diff --git a/src/trie.rs b/src/trie.rs
+index 176047a..32514d7 100644
+--- a/src/trie.rs
++++ b/src/trie.rs
+@@ -21,6 +21,38 @@ pub struct Trie {
+     pub(crate) nodes: Vec<Node>,
+ }
+ 
++/// Progress emitted while constructing a [`Trie`] from records.
++#[derive(Clone, Copy, Debug, Eq, PartialEq)]
++pub struct TrieBuildProgress {
++    completed: u64,
++    total: u64,
++}
++
++impl TrieBuildProgress {
++    pub(crate) const fn new(completed: u64, total: u64) -> Self {
++        Self { completed, total }
++    }
++
++    /// Returns the number of completed leaf insertions.
++    pub const fn completed(&self) -> u64 {
++        self.completed
++    }
++
++    /// Returns the total number of leaf insertions.
++    pub const fn total(&self) -> u64 {
++        self.total
++    }
++
++    /// Returns the completed fraction in the range $[0, 1]$.
++    pub fn fraction(&self) -> f64 {
++        if self.total == 0 {
++            0.0
++        } else {
++            self.completed as f64 / self.total as f64
++        }
++    }
++}
++
+ impl Trie {
+     /// Creates a new [`Trie`] from input keys.
+     ///
+@@ -93,6 +125,21 @@ impl Trie {
+         Builder::new().build_from_records(records)?.release_trie()
+     }
+ 
++    /// Creates a new [`Trie`] from input records and reports leaf-build progress.
++    ///
++    /// The callback receives the number of completed leaves and the total number
++    /// of leaves to be arranged.
++    pub fn from_records_with_progress<I, K, F>(records: I, progress: F) -> Result<Self>
++    where
++        I: IntoIterator<Item = (K, u32)>,
++        K: AsRef<str>,
++        F: FnMut(TrieBuildProgress),
++    {
++        Builder::new()
++            .build_from_records_with_progress(records, progress)?
++            .release_trie()
++    }
++
+     /// Serializes the data structure into a [`Vec`].
