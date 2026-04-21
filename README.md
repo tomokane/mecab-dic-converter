@@ -23,6 +23,8 @@ MeCab 用のコンパイル済み辞書を読み取り、解析・再構成し�
 
 - Rust / Cargo
 - Linux などの POSIX 環境を推奨
+- Windows でも CLI の build は可能です。release CLI は GitHub Actions の `windows-latest` でも build しています
+- Windows で source build する場合は Git と Visual Studio C++ Build Tools (MSVC) が必要です
 - MeCab CLI 比較 example を使う場合は `mecab` コマンドが必要
 
 比較 example 以外は、基本的にこのリポジトリ内の辞書ファイルだけで動かせます。
@@ -40,6 +42,39 @@ cargo test
 ```bash
 cargo test --features vibrato-export
 ```
+
+### Windows で source build する
+
+別の Windows マシンで source から build する場合は、少なくとも次を用意してください。
+
+1. Git
+2. Visual Studio 2022 Build Tools
+3. Rustup と stable の `x86_64-pc-windows-msvc` toolchain
+4. GitHub / crates.io にアクセスできるネットワーク
+
+`vibrato-rkyv` は git pin した fork に依存しているため、fresh な環境では依存取得のためにネットワークが必要です。
+
+Visual Studio Build Tools は `Desktop development with C++` を有効にし、少なくとも MSVC toolchain と Windows SDK を入れてください。
+
+セットアップ後の確認手順は次です。
+
+```powershell
+rustup default stable-x86_64-pc-windows-msvc
+cargo test
+cargo test --features vibrato-export
+```
+
+`lindera-export` を含めた release CLI の build は次で確認できます。
+
+```powershell
+cargo build --release --features "vibrato-export lindera-export" --bin mecab-dic-converter
+```
+
+通常の PowerShell で `link.exe` を見失う場合は、`Developer PowerShell for VS 2022` から同じコマンドを実行してください。
+
+MeCab との比較 example を Windows でも使いたい場合は、別途 `mecab.exe` をインストールして PATH に通す必要があります。比較以外の parser / resolver / encoder 系コマンドは、repo 内の辞書ファイルだけで実行できます。
+
+source build ではなく CLI を実行するだけなら、GitHub Releases か workflow artifact の Windows 向け `mecab-dic-converter.exe` を使う方法もあります。
 
 ## CLI と配布
 
