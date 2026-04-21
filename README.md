@@ -344,7 +344,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
 ## 既知の制約
 
 - 対象外のエンコーディングや MeCab バージョンには未対応です
-- `vibrato-rkyv` はこの repo では vendor patch されており、`matrix.bin` から dense な matrix costs を直接 builder に渡しています
+- `vibrato-rkyv` / `crawdad-rkyv` は git pin した fork に依存しており、`matrix.bin` から dense な matrix costs を直接 builder に渡しています
 - フル辞書変換はメモリ使用量が大きめです
 - checked-in UniDic での full comparison には未解決の差分が残っています
 
