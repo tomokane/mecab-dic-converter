@@ -1,6 +1,6 @@
 # mecab-dic-converter
 
-MeCab 用のコンパイル済み辞書を読み取り、解析・再構成し、最終的に Vibrato や Lindera のような下流 tokenizer が使える辞書へ変換するための Rust crate です。
+MeCab 用のコンパイル済み辞書を読み取り、解析・再構成し、最終的に Vibrato や Lindera のような Mecab互換 tokenizer が使える辞書へ変換するための Rust crate です。
 
 現時点では、UTF-8 の compiled MeCab 0.996 系辞書を対象にしています。
 
