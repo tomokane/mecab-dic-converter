@@ -1,0 +1,31 @@
+name: ci
+
+on:
+  push:
+    branches-ignore:
+      - "v*"
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: cargo-test
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo artifacts
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run default test suite
+        run: cargo test --locked
+
+      - name: Check feature-gated build graph
+        run: cargo check --locked --features "vibrato-export lindera-export"

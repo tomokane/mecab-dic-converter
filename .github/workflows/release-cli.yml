@@ -42,7 +42,10 @@ jobs:
           mkdir -p dist
           cp target/release/${{ matrix.binary_name }} dist/
           cp README.md dist/
-          tar -C dist -czf ${{ matrix.archive_name }} ${{ matrix.binary_name }} README.md
+          cp LICENSE-MIT dist/
+          cp LICENSE-APACHE dist/
+          cp THIRD_PARTY.md dist/
+          tar -C dist -czf ${{ matrix.archive_name }} ${{ matrix.binary_name }} README.md LICENSE-MIT LICENSE-APACHE THIRD_PARTY.md
 
       - name: Package Windows artifact
         if: runner.os == 'Windows'
@@ -51,7 +54,10 @@ jobs:
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Copy-Item "target/release/${{ matrix.binary_name }}" dist/
           Copy-Item "README.md" dist/
-          Compress-Archive -Path "dist/${{ matrix.binary_name }}", "dist/README.md" -DestinationPath "${{ matrix.archive_name }}" -Force
+          Copy-Item "LICENSE-MIT" dist/
+          Copy-Item "LICENSE-APACHE" dist/
+          Copy-Item "THIRD_PARTY.md" dist/
+          Compress-Archive -Path "dist/${{ matrix.binary_name }}", "dist/README.md", "dist/LICENSE-MIT", "dist/LICENSE-APACHE", "dist/THIRD_PARTY.md" -DestinationPath "${{ matrix.archive_name }}" -Force
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v4

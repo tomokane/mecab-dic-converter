@@ -2,7 +2,14 @@
 
 MeCab 用のコンパイル済み辞書を読み取り、解析・再構成し、最終的に Vibrato や Lindera のような下流 tokenizer が使える辞書へ変換するための Rust crate です。
 
-現時点では、UTF-8 の compiled MeCab 0.996 系辞書を対象にしています。ワークスペースには検証用として `mecab-dicts/unidic-novel-v202512` が含まれており、多くの example ではこの辞書を既定値として実行できます。
+現時点では、UTF-8 の compiled MeCab 0.996 系辞書を対象にしています。
+
+## 公開リポジトリとしての注意
+
+- このリポジトリには、手元検証で使っている `mecab-dicts/`, `mecab-0.996/`, `samples/` などのローカル作業用ディレクトリは含まれていません
+- README や examples に出てくるそれらのパスは、開発時の既定値または検証用パスです。公開版を clone した環境では、利用者が自分で辞書や比較用データを用意する前提です
+- 辞書データやその再配布条件は upstream ごとに異なります。この crate 自体とは別に、入力辞書・生成物・比較用データのライセンスを確認してください
+- 特に `unidic` 系辞書は系統ごとに条件が異なります。`Ver.2.x` 以降の現代書き言葉 UniDic など triple-license のものもありますが、歴史系・小説系を含む他の UniDic には商用利用前の事前相談や成果公表時の明記が求められるものがあります
 
 ## できること
 
@@ -27,7 +34,7 @@ MeCab 用のコンパイル済み辞書を読み取り、解析・再構成し�
 - Windows で source build する場合は Git と Visual Studio C++ Build Tools (MSVC) が必要です
 - MeCab CLI 比較 example を使う場合は `mecab` コマンドが必要
 
-比較 example 以外は、基本的にこのリポジトリ内の辞書ファイルだけで動かせます。
+比較 example 以外も、実行には compiled MeCab 辞書一式を別途用意する前提です。
 
 ## セットアップ
 
@@ -96,6 +103,8 @@ CLI は compiled MeCab 辞書ルートを明示的に渡す前提です。help �
 cargo run --release --features "vibrato-export lindera-export" -- --help
 ```
 
+以下の例で使っている `mecab-dicts/unidic-novel-v202512` はローカル検証用のパス名です。公開リポジトリには含まれないため、手元の辞書配置に置き換えてください。
+
 例えば lookup は次です。
 
 ```bash
@@ -122,6 +131,18 @@ cargo run --release --features "vibrato-export lindera-export" -- \
   --dictionary-root mecab-dicts/unidic-novel-v202512 \
   --output target/lindera-system-dic
 ```
+
+## License
+
+このリポジトリ内のコードは `MIT OR Apache-2.0` で提供します。詳細は `LICENSE-MIT` と `LICENSE-APACHE` を参照してください。
+
+ただし、次はこのリポジトリのコードライセンスとは別に扱ってください。
+
+- 外部辞書データ
+- 外部辞書から生成した成果物
+- `patches/git-deps/` に含まれる upstream 差分
+
+これらの扱いは `THIRD_PARTY.md` に整理しています。
 
 ## クイックスタート
 
