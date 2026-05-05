@@ -4,6 +4,12 @@ MeCab 用のコンパイル済み辞書を読み取り、解析・再構成し�
 
 現時点では、UTF-8 の compiled MeCab 0.996 系辞書を対象にしています。
 
+## Acknowledgements
+
+本リポジトリの検討と実装にあたっては、アドバイザーとして支援していただいた帝京大学 文学部 日本文化学科 講師 梅田径 先生に感謝します。
+
+- 梅田 径 (Kei UMEDA) - マイポータル - researchmap: https://researchmap.jp/KEIUMEDA
+
 ## 公開リポジトリとしての注意
 
 - このリポジトリには、手元検証で使っている `mecab-dicts/`, `mecab-0.996/`, `samples/` などのローカル作業用ディレクトリは含まれていません
