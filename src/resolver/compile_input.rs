@@ -247,7 +247,7 @@ fn report_progress_if_needed<P>(
     P: FnMut(usize, usize),
 {
     if completed_rows == total_rows
-        || completed_rows % report_interval == 0
+        || completed_rows.is_multiple_of(report_interval)
         || completed_rows == MIN_PROGRESS_UPDATE_ROWS
     {
         report_progress(progress, completed_rows, total_rows);

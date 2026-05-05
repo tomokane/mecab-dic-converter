@@ -117,16 +117,16 @@ impl DebugCsvHeader {
     }
 
     pub fn feature_field_name(&self, index: usize) -> String {
-        if let Some(name) = self.feature_field_names.get(index) {
-            if !name.is_empty() {
-                return name.clone();
-            }
+        if let Some(name) = self.feature_field_names.get(index)
+            && !name.is_empty()
+        {
+            return name.clone();
         }
 
-        if self.feature_field_names.is_empty() {
-            if let Some(name) = DEFAULT_DEBUG_FEATURE_FIELD_NAMES.get(index) {
-                return (*name).to_owned();
-            }
+        if self.feature_field_names.is_empty()
+            && let Some(name) = DEFAULT_DEBUG_FEATURE_FIELD_NAMES.get(index)
+        {
+            return (*name).to_owned();
         }
 
         format!("feature_{index}")
@@ -546,6 +546,7 @@ impl DebugCsvResolver {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)] // Keeping the row fields explicit avoids a broader refactor in vendored code.
     fn build_row(
         source: TokenCandidateSource,
         input: &str,

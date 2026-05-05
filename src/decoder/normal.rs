@@ -165,7 +165,7 @@ impl NormalWordDecoder {
         let system_dictionary = self.system_dictionary_file.parse()?;
         let mut candidates = Vec::new();
         for result in
-            system_dictionary.common_prefix_search(input[boundary.byte_offset()..].as_bytes())?
+            system_dictionary.common_prefix_search(&input.as_bytes()[boundary.byte_offset()..])?
         {
             candidates.push(NormalWordCandidate {
                 category_name,

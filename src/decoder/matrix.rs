@@ -124,7 +124,7 @@ impl<'a> MatrixView<'a> {
                 actual: bytes.len(),
             });
         }
-        if bytes.len() % std::mem::size_of::<i16>() != 0 {
+        if !bytes.len().is_multiple_of(std::mem::size_of::<i16>()) {
             return Err(MatrixParseError::InvalidByteLength {
                 actual: bytes.len(),
             });
