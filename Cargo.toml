@@ -19,7 +19,7 @@ env_logger = "0.11"
 
 # 変換先（rkyv 版 Vibrato / compiled Lindera directory）
 vibrato-rkyv = { git = "https://github.com/tomokane/vibrato-rkyv.git", rev = "f577aada96ec7f0f8f36f4c98c6e4bc680167e99", optional = true, default-features = false }
-rkyv = { version = "0.8.15", features = ["pointer_width_64"], optional = true }
+rkyv = { version = "0.8.16", features = ["pointer_width_64"], optional = true }
 zstd = { version = "0.13", optional = true, features = ["zstdmt"] }
 lindera-dictionary = { version = "3.0.5", optional = true }
 tempfile = { version = "3", optional = true }
